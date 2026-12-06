@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.2-rc.2
+VERSION=0.0.2-rc.3
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
@@ -142,9 +142,15 @@ dashboard_cell() {
     value=${value:0:width}
     printf '%s%*s' "$value" "$((width - ${#value}))" ''
 }
+dashboard_row() {
+    local width=$1 value=$2
+    printf '%s│%s' "$dim" "$reset"
+    dashboard_cell "$width" "$value"
+    printf '%s│%s\n' "$dim" "$reset"
+}
 dashboard() {
     local width=$1 version=$2 channel=$3 shop_version=$4 cabinet_version=$5 notice=$6
-    local inner left=48 right rule i title=' REMNASHOP / INSTALLER '
+    local page=${8:-} inner left=48 right rule i title=' REMNASHOP / INSTALLER '
     local accent='' dim='' reset='' signal='' item
     ((width >= 28)) || width=28
     ((width <= 106)) || width=106
@@ -165,16 +171,21 @@ dashboard() {
         ''
         " $notice"
     )
+    local -a menu=()
+    if [[ -n $page ]]; then
+        menu=(' ОПЕРАЦИЯ' " $page")
+    else
+        menu=(' УПРАВЛЕНИЕ')
+        for i in 1 2 3 4 5 6 7 8 9 0; do menu+=(" ${MENU_ITEMS[i]}"); done
+    fi
     printf -v rule '%*s' "$inner" ''
     rule=${rule// /─}
     printf '%s╭%s╮%s\n' "$dim" "$rule" "$reset"
     printf '%s│%s%s' "$dim" "$reset" "$accent"; dashboard_cell "$inner" "$title"; printf '%s%s│%s\n' "$reset" "$dim" "$reset"
     printf '%s├%s┤%s\n' "$dim" "$rule" "$reset"
     if ((right >= 28)); then
-        for i in {0..10}; do
-            if ((i == 0)); then item=' УПРАВЛЕНИЕ'
-            elif ((i == 10)); then item=" ${MENU_ITEMS[0]}"
-            else item=" ${MENU_ITEMS[i]}"; fi
+        for ((i=0;i<${#menu[@]} || i<${#status[@]};i++)); do
+            item=${menu[i]:-}
             printf '%s│%s' "$dim" "$reset"; dashboard_cell "$left" "$item"
             printf '%s│%s' "$dim" "$reset"
             if ((i == 7)); then printf '%s' "$signal"; fi
@@ -182,13 +193,12 @@ dashboard() {
             printf '%s%s│%s\n' "$reset" "$dim" "$reset"
         done
     else
-        for i in 1 2 3 4 5 6 7 8 9 0; do
-            printf '%s│%s' "$dim" "$reset"; dashboard_cell "$inner" " ${MENU_ITEMS[i]}"; printf '%s│%s\n' "$dim" "$reset"
+        for item in "${menu[@]}"; do
+            dashboard_row "$inner" "$item"
+            if [[ -n $page && ${#item} -gt $inner ]]; then dashboard_row "$inner" " ${item:inner}"; fi
         done
         printf '%s├%s┤%s\n' "$dim" "$rule" "$reset"
-        for i in 1 2 3 5 7; do
-            printf '%s│%s' "$dim" "$reset"; dashboard_cell "$inner" "${status[i]}"; printf '%s│%s\n' "$dim" "$reset"
-        done
+        for i in 1 2 3 5 7; do dashboard_row "$inner" "${status[i]}"; done
     fi
     printf '%s╰%s╯%s\n' "$dim" "$rule" "$reset"
 }
@@ -200,7 +210,7 @@ tui_supported() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]]; }
 tui_end() {
     if [[ -n ${UI_WORKER:-} ]]; then kill "$UI_WORKER" 2>/dev/null || true; fi
     if [[ -n ${UI_CACHE:-} ]]; then rm -rf -- "$UI_CACHE"; fi
-    if [[ ${UI_ACTIVE:-} == yes ]]; then printf '\e[0m\e[?25h\e[?1049l'; fi
+    if [[ ${UI_ACTIVE:-} == yes ]]; then printf '\e[r\e[0m\e[?25h\e[?1049l'; fi
     UI_ACTIVE=''
 }
 tui_begin() {
@@ -228,19 +238,45 @@ tui_check_updates() {
     ) </dev/null >/dev/null 2>&1 &
     UI_WORKER=$!
 }
+tui_dimensions() {
+    local rows cols
+    read -r rows cols <<< "$(stty size 2>/dev/null || true)"
+    [[ $rows =~ ^[1-9][0-9]*$ ]] || rows=24
+    [[ $cols =~ ^[1-9][0-9]*$ ]] || cols=80
+    printf '%s %s\n' "$rows" "$cols"
+}
+tui_open_action() {
+    local title=$1 rows=$2 cols=$3 version=$4 channel=$5 shop_version=$6 cabinet_version=$7 notice=$8
+    local header first_line
+    header=$(dashboard "$((cols - 1))" "$version" "$channel" "${shop_version:-—}" "${cabinet_version:-—}" "$notice" color "$title")
+    first_line=$(printf '%s\n' "$header" | wc -l)
+    first_line=$((first_line + 2))
+    printf '\e[r\e[?25h\e[2J\e[H%s\n\n' "$header"
+    if ((rows > first_line + 3)); then
+        printf '\e[%s;%sr\e[%s;1H' "$first_line" "$rows" "$first_line"
+    fi
+}
 tui_dispatch() {
     local action=$1
-    printf '\e[?25h\e[2J\e[H'
-    printf 'REMNASHOP / %s\n\n' "${MENU_ITEMS[action]}"
-    if bash "$ENTRY" --action "$action"; then
+    shift
+    tui_open_action "${MENU_ITEMS[action]}" "$@"
+    if COMPOSE_ANSI=never COMPOSE_PROGRESS=plain bash "$ENTRY" --action "$action"; then
         printf '\nЗавершено.\n'
     else
         printf '\nОперация завершилась ошибкой. См. сообщение выше.\n'
     fi
     read -rp 'Enter — вернуться в меню ' _ || true
+    printf '\e[r'
+}
+tui_channel_menu() {
+    local rows cols
+    tui_begin
+    read -r rows cols <<< "$(tui_dimensions)"
+    tui_dispatch 9 "$rows" "$cols" "$(active_version)" "$(read_channel)" \
+        "$(dashboard_image_version remnashop)" "$(dashboard_image_version remnashop-cabinet)" 'Управление каналом'
 }
 tui_run() {
-    local channel='' version shop_version cabinet_version key read_status cols=80 next_channel
+    local channel='' version shop_version cabinet_version key read_status cols=80 rows=24 next_channel
     local tag='' rendered active
     tui_begin
     UI_CACHE=$(mktemp -d)
@@ -267,8 +303,7 @@ tui_run() {
             if ((SECONDS >= UI_NEXT_CHECK)) && [[ -n $channel ]]; then tui_check_updates "$channel"; fi
             if [[ -s $UI_CACHE/tag ]]; then read -r tag < "$UI_CACHE/tag" || true; fi
             if [[ ${UI_RESIZE:-} == 1 ]]; then
-                read -r _ cols <<< "$(stty size 2>/dev/null || printf '24 80')"
-                [[ $cols =~ ^[1-9][0-9]*$ ]] || cols=80
+                read -r rows cols <<< "$(tui_dimensions)"
                 UI_RESIZE=0
                 rendered='?'
             fi
@@ -282,7 +317,8 @@ tui_run() {
                 case $key in
                     0) return 0 ;;
                     [1-9])
-                        tui_dispatch "$key"
+                        tui_dispatch "$key" "$rows" "$cols" "$version" "$channel" "$shop_version" "$cabinet_version" \
+                            "$(dashboard_notice "$channel" "$version" "$tag")"
                         active=$(readlink -f "$INSTALLER_LINK" 2>/dev/null || true)
                         if [[ $active == "$DATA/releases/"*/install.sh && -x $active && $active != "$ENTRY" ]]; then
                             tui_end
@@ -299,7 +335,7 @@ tui_run() {
     done
 }
 entrypoint() {
-    local option active
+    local option active rows cols
     case ${1:-} in
         --version) say "$VERSION"; return ;;
         --preview) menu_text; return ;;
@@ -307,7 +343,10 @@ entrypoint() {
         --detect) find_installation; show_installation; return ;;
         --owner) need_root; find_installation; need_shop; setup_owner; return ;;
         --register) need_root; register_version "$ROOT" "$VERSION"; return ;;
-        --channel) run_action 9; return ;;
+        --channel)
+            if tui_supported; then tui_channel_menu; else run_action 9; fi
+            return
+            ;;
         --action) run_action "${2:-}"; return ;;
         --help|-h) say "Usage: $0 [--version|--preview|--check|--detect|--owner|--register|--channel]"; return ;;
         '') ;;
@@ -315,7 +354,12 @@ entrypoint() {
     esac
     if [[ -z $(read_channel) ]]; then
         need_root
-        if tui_supported; then tui_begin; fi
+        if tui_supported; then
+            tui_begin
+            read -r rows cols <<< "$(tui_dimensions)"
+            tui_open_action 'Выбор канала' "$rows" "$cols" "$VERSION" '' \
+                "$(dashboard_image_version remnashop)" "$(dashboard_image_version remnashop-cabinet)" 'Канал не выбран'
+        fi
         if ! initialize_channel; then
             if tui_supported; then read -rp 'Enter — закрыть установщик ' _ || true; fi
             return 1

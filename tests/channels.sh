@@ -22,7 +22,7 @@ fixture() {
   {"tag_name":"v9.0.0-rc.1","target_commitish":"dev","draft":true,"prerelease":true},
   {"tag_name":"v2.0.0","target_commitish":"main","draft":false,"prerelease":false},
   {"tag_name":"v3.0.0-rc.1","target_commitish":"main","draft":false,"prerelease":true},
-  {"tag_name":"v0.0.2-rc.2","target_commitish":"dev","draft":false,"prerelease":true,"assets":[{"name":"remnashop-installer-v0.0.2-rc.2.tar.gz"},{"name":"remnashop-installer-v0.0.2-rc.2.tar.gz.sha256"}]}
+  {"tag_name":"v0.0.2-rc.3","target_commitish":"dev","draft":false,"prerelease":true,"assets":[{"name":"remnashop-installer-v0.0.2-rc.3.tar.gz"},{"name":"remnashop-installer-v0.0.2-rc.3.tar.gz.sha256"}]}
 ]
 JSON
 }
@@ -38,13 +38,13 @@ curl() {
         */releases\?per_page=100) fixture ;;
         */download/v0.0.1/*.tar.gz) cp -- "$fixtures/stable.tar.gz" "$dest" ;;
         */download/v0.0.1/*.sha256) cp -- "$fixtures/stable.sha256" "$dest" ;;
-        */download/v0.0.2-rc.2/*.tar.gz) cp -- "$fixtures/package.tar.gz" "$dest" ;;
-        */download/v0.0.2-rc.2/*.sha256) cp -- "$fixtures/package.sha256" "$dest" ;;
+        */download/v0.0.2-rc.3/*.tar.gz) cp -- "$fixtures/package.tar.gz" "$dest" ;;
+        */download/v0.0.2-rc.3/*.sha256) cp -- "$fixtures/package.sha256" "$dest" ;;
         *) return 1 ;;
     esac
 }
 test "$(fetch_release_tag stable)" = v0.0.1
-test "$(fetch_release_tag prerelease)" = v0.0.2-rc.2
+test "$(fetch_release_tag prerelease)" = v0.0.2-rc.3
 
 tar -C "$root" -czf "$tmp/package.tar.gz" install.sh lib templates
 sha256sum "$tmp/package.tar.gz" > "$tmp/package.sha256"

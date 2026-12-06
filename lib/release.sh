@@ -50,7 +50,8 @@ read_channel() {
 }
 choose_channel() {
     local choice
-    printf '\n%s\n' 'Канал установщика' '1. Release — стабильный (по умолчанию)' '2. Pre-release — предварительный из dev' '0. Выход' >&2
+    printf '\n' >&2
+    printf '%s\n' 'Канал установщика' '1. Release — стабильный (по умолчанию)' '2. Pre-release — предварительный из dev' '0. Выход' >&2
     read -rp 'Выбор: ' choice || return 1
     case ${choice:-1} in
         1) printf 'stable\n' ;;
@@ -186,7 +187,8 @@ initialize_channel() (
 update_installer() {
     local current choice
     current=$(read_channel)
-    printf '\n%s\n' "Канал: ${current:-не выбран}" '1. Обновить выбранный канал' '2. Перейти на Release' '3. Перейти на Pre-release' '0. Назад'
+    printf '\n'
+    printf '%s\n' "Канал: ${current:-не выбран}" '1. Обновить выбранный канал' '2. Перейти на Release' '3. Перейти на Pre-release' '0. Назад'
     read -rp 'Выбор: ' choice
     case $choice in
         1)

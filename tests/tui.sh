@@ -20,6 +20,15 @@ short=$(dashboard 48 0.0.2-rc.2 stable v1.1.0 v1.0.1 'Версия актуал�
 while IFS= read -r line; do test "${#line}" -le 48; done <<< "$short"
 [[ $short == *'Версия актуальна'* ]]
 [[ $wide != *$'\e'* ]]
+for action in {1..9}; do
+    title=${MENU_ITEMS[action]}
+    panel=$(dashboard 96 0.0.2-rc.3 prerelease v1.1.0 v1.0.1 'Доступна v0.0.2-rc.10' plain "$title")
+    [[ $panel == *'ОПЕРАЦИЯ'* && $panel == *"$title"* && $panel == *'ВЕРСИИ'* && $panel == *'Доступна v0.0.2-rc.10'* ]]
+    [[ $panel != *'УПРАВЛЕНИЕ'* ]]
+done
+panel=$(dashboard 45 0.0.2-rc.3 stable v1.1.0 v1.0.1 'Версия актуальна' plain "${MENU_ITEMS[4]}")
+[[ $panel == *'ОПЕРАЦИЯ'* && $panel == *'Версия актуальна'* ]]
+while IFS= read -r line; do test "${#line}" -le 45; done <<< "$panel"
 
 docker() { printf '%s\n' 'ghcr.io/remnashop/remnashop:v1.1.0'; }
 test "$(dashboard_image_version remnashop)" = v1.1.0

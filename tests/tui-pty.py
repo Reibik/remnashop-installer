@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import struct
 import subprocess
@@ -18,7 +19,11 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         fixture = Path(temporary)
         (fixture / "channel").write_text("prerelease\n", encoding="utf-8")
-        (fixture / "action.sh").write_text('printf "ACTION:%s\\n" "$2"\n', encoding="utf-8")
+        (fixture / "action.sh").write_text(
+            'for ((line=1;line<=35;line++)); do printf "OUTPUT:%s\\n" "$line"; done\n'
+            'printf "ACTION:%s\\n" "$2"\n',
+            encoding="utf-8",
+        )
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 104, 0, 0))
         process = subprocess.Popen(
@@ -55,12 +60,21 @@ def main():
 
         try:
             wait_for("Доступна v0.0.2-rc.10".encode())
-            os.write(master, b"9")
-            wait_for(b"ACTION:9")
-            wait_for("вернуться в меню".encode())
-            returned = len(transcript)
-            os.write(master, b"\n")
-            wait_for(b"REMNASHOP / INSTALLER", returned)
+            for action in range(1, 10):
+                started = len(transcript)
+                os.write(master, str(action).encode())
+                wait_for(f"ACTION:{action}".encode(), started)
+                wait_for("вернуться в меню".encode(), started)
+                screen = transcript[started:]
+                assert "ОПЕРАЦИЯ".encode() in screen
+                assert "ВЕРСИИ".encode() in screen
+                assert "Доступна v0.0.2-rc.10".encode() in screen
+                assert re.search(rb"\x1b\[\d+;\d+r", screen)
+                assert b"OUTPUT:35" in screen
+                assert b"\x1b[?1049l" not in screen
+                returned = len(transcript)
+                os.write(master, b"\n")
+                wait_for("Клавиши 1–9".encode(), returned)
             os.write(master, b"0")
             wait_for(b"\x1b[?1049l")
             assert process.wait(timeout=8) == 0
