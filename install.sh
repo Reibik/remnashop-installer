@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.2
+VERSION=0.0.2-rc.1
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
@@ -105,7 +105,7 @@ menu_text() {
     cat <<MENU
 ╭──────────────────────────────────────────╮
 │          REMNASHOP INSTALLER             │
-│              Release $VERSION               │
+│          Release $VERSION             │
 ╰──────────────────────────────────────────╯
 
  1. Установить Remnashop и веб-кабинет
@@ -121,7 +121,7 @@ menu_text() {
 MENU
 }
 entrypoint() {
-    local option
+    local option active
     case ${1:-} in
         --version) say "$VERSION"; return ;;
         --preview) menu_text; return ;;
@@ -129,11 +129,20 @@ entrypoint() {
         --detect) find_installation; show_installation; return ;;
         --owner) need_root; find_installation; need_shop; setup_owner; return ;;
         --register) need_root; register_version "$ROOT" "$VERSION"; return ;;
+        --channel) run_action 9; return ;;
         --action) run_action "${2:-}"; return ;;
-        --help|-h) say "Usage: $0 [--version|--preview|--check|--detect|--owner|--register]"; return ;;
+        --help|-h) say "Usage: $0 [--version|--preview|--check|--detect|--owner|--register|--channel]"; return ;;
         '') ;;
         *) die 'Неизвестный параметр. См. --help.' ;;
     esac
+    if [[ -z $(read_channel) ]]; then
+        need_root
+        initialize_channel || return
+    fi
+    active=$(readlink -f "$INSTALLER_LINK" 2>/dev/null || true)
+    if [[ $active == "$DATA/releases/"*/install.sh && -x $active && $active != "$ENTRY" ]]; then
+        exec bash "$active"
+    fi
     while true; do
         menu_text
         find_installation
