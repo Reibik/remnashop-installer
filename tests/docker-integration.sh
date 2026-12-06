@@ -21,7 +21,7 @@ cleanup() {
     rm -rf -- "$tmp"
 }
 trap cleanup EXIT
-mkdir -p "$SHOP" "$DATA"
+mkdir -p "$SHOP/logs" "$SHOP/backups" "$DATA"
 install -m 600 "$root/templates/shop.yml" "$SHOP/docker-compose.yml"
 env_set "$SHOP/.env" APP_DOMAIN shop.example.com
 env_set "$SHOP/.env" APP_CRYPT_KEY "$(openssl rand -base64 32)"
@@ -66,7 +66,7 @@ before=$(sha256sum "$SHOP/.env" "$SHOP/cabinet/.env")
 start_services
 test "$before" = "$(sha256sum "$SHOP/.env" "$SHOP/cabinet/.env")"
 wait_http http://127.0.0.1:5001/health
-printf 'preview-owner\nSecurePreview123\nSecurePreview123\n' | setup_owner
+printf 'preview-owner\nPreviewOwnerPassword123456\nPreviewOwnerPassword123456\n' | setup_owner
 curl -fsS http://127.0.0.1:5000/api/v1/auth/status |
     python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["is_login_allowed"] and not v["is_register_allowed"]'
 curl -fsS http://127.0.0.1:5010/api/auth/methods |

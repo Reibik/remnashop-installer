@@ -30,6 +30,8 @@ for proxy in caddy nginx; do
 done
 
 version_newer 0.1.0 0.0.9
+valid_owner_password 'PreviewOwnerPassword123456'
+if valid_owner_password 'SecurePreview123'; then exit 1; fi
 if version_newer 0.0.1 0.0.2; then exit 1; fi
 if version_newer 0.0.1 0.0.1; then exit 1; fi
 printf 'Installer smoke tests passed.\n'

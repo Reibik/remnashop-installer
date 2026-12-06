@@ -55,7 +55,7 @@ sha256sum -c "$asset.sha256" && tar -xzf "$asset" && sudo bash install.sh
 sudo remnashop-installer --owner
 ```
 
-Команда создаёт владельца через локальный API. Откройте домен магазина, войдите и сохраните токен BotFather в **Settings → Telegram bot**, затем нажмите **Restart**. Для Mini App укажите HTTPS-адрес кабинета в BotFather.
+Команда создаёт владельца через локальный API. Пароль должен содержать от 24 символов, включая прописную и строчную латинскую букву и цифру. Откройте домен магазина, войдите и сохраните токен BotFather в **Settings → Telegram bot**, затем нажмите **Restart**. Для Mini App укажите HTTPS-адрес кабинета в BotFather.
 
 На сервере Remnawave добавьте `https://ВАШ-ДОМЕН-МАГАЗИНА/api/v1/remnawave` в `WEBHOOK_URL` и включите `WEBHOOK_ENABLED=true`. Сохраните имеющиеся URL, перечисляя их через запятую без пробелов. Секрет должен совпадать с переданным установщику. Примените конфигурацию панели и проверьте состояние через пункт **5**. [Вебхуки Remnawave](https://docs.rw/features/webhooks/)
 

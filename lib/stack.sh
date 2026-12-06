@@ -207,9 +207,10 @@ show_webhook_hint() {
 setup_owner() {
     local login pass again runner
     read -rp 'Логин владельца: ' login
-    read -rsp 'Пароль владельца: ' pass; printf '\n'
+    read -rsp 'Пароль владельца (от 24 символов, A–Z, a–z и цифра): ' pass; printf '\n'
     read -rsp 'Повторите пароль: ' again; printf '\n'
-    [[ -n $pass && $pass == "$again" ]] || die 'Пароли не совпадают.'
+    [[ $pass == "$again" ]] || die 'Пароли не совпадают.'
+    valid_owner_password "$pass" || die 'Требуется не менее 24 символов, включая A–Z, a–z и цифру.'
     runner=$(cat <<'PY'
 import json
 import sys
@@ -232,6 +233,9 @@ print("Владелец создан. Откройте домен магазин
 PY
 )
     printf '%s\n' "$login" "$pass" | python3 -c "$runner"
+}
+valid_owner_password() {
+    [[ ${#1} -ge 24 && $1 =~ [A-Z] && $1 =~ [a-z] && $1 =~ [0-9] ]]
 }
 telegram_status() {
     local runner
