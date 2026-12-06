@@ -31,7 +31,7 @@ def main():
                 "bash", "-c",
                 'source ./install.sh; DATA=$1; ENTRY="$1/action.sh"; '
                 'INSTALLER_LINK="$1/not-installed"; SHOP_HOME="$1/shop"; '
-                'fetch_release_tag() { printf "v0.0.3-rc.1\\n"; }; '
+                'fetch_release_tag() { printf "v0.0.3-rc.2\\n"; }; '
                 'component_status() { if [[ $1 == shop ]]; then printf "v1.1.0 v1.1.0\\n"; '
                 'else printf "v1.1.0 v1.1.1\\n"; fi; }; '
                 'docker() { return 1; }; tui_run',
@@ -61,7 +61,7 @@ def main():
             assert needle in transcript[start:], transcript.decode(errors="replace")
 
         try:
-            wait_for("Доступна v0.0.3-rc.1".encode())
+            wait_for("Доступна v0.0.3-rc.2".encode())
             wait_for("U. ! Доступно обновление".encode())
             wait_for("v1.1.0 → v1.1.1".encode())
             for action in [*"123456789", "u"]:
@@ -72,7 +72,7 @@ def main():
                 screen = transcript[started:]
                 assert "ОПЕРАЦИЯ".encode() in screen
                 assert "ВЕРСИИ".encode() in screen
-                assert "Доступна v0.0.3-rc.1".encode() in screen
+                assert "Доступна v0.0.3-rc.2".encode() in screen
                 assert re.search(rb"\x1b\[\d+;\d+r", screen)
                 assert b"OUTPUT:35" in screen
                 assert b"\x1b[?1049l" not in screen
