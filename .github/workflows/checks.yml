@@ -1,0 +1,21 @@
+name: Installer checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for script in install.sh lib/*.sh tests/*.sh; do bash -n "$script"; done
+          shellcheck -x -S warning install.sh lib/*.sh tests/*.sh
+          bash tests/smoke.sh
+  docker-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/docker-integration.sh

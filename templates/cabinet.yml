@@ -1,0 +1,19 @@
+services:
+  remnashop-cabinet:
+    image: ghcr.io/remnashop/remnashop-cabinet:v1.1.0
+    container_name: remnashop-cabinet
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:5010:80"
+    networks:
+      - remnawave-network
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  remnawave-network:
+    name: remnawave-network
+    external: true
