@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-bash "$repo/install.sh" --version | grep -Fx '0.0.2'
+bash "$repo/install.sh" --version | grep -Fx '0.0.3-rc.1'
 bash "$repo/install.sh" --preview | grep -F '9. Проверить и обновить установщик'
 
 source "$repo/install.sh"

@@ -89,6 +89,33 @@ shop exec -T remnashop-db sh -c 'createdb -U "$POSTGRES_USER" restore_check'
 shop exec -T remnashop-db sh -c 'pg_restore --exit-on-error --no-owner -U "$POSTGRES_USER" -d restore_check' < "$dump"
 shop exec -T remnashop-db sh -c 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d restore_check -c "select count(*) from users"' | grep -Fx 1
 
+# Give the old cabinet an unversioned tag, as in the official Compose files.
+cabinet_base="$SHOP/cabinet/docker-compose.yml"
+docker image tag ghcr.io/remnashop/remnashop-cabinet:v1.1.0 ghcr.io/remnashop/remnashop-cabinet:latest
+sed -i 's|remnashop-cabinet:v1.1.0|remnashop-cabinet:latest|' "$cabinet_base"
+cabinet up -d --no-deps --pull never remnashop-cabinet
+read -r cabinet_version digest architecture image_os < <(component_local cabinet)
+test "$cabinet_version" = '?'
+test "$architecture" = amd64
+test "$image_os" = linux
+[[ $digest == sha256:* ]]
+shop_id=$(shop ps -q remnashop)
+database_id=$(shop ps -q remnashop-db)
+before=$(sha256sum "$SHOP/.env" "$SHOP/docker-compose.yml" "$SHOP/cabinet/.env" "$cabinet_base")
+component_remote() {
+    if [[ $1 == shop ]]; then printf 'v1.1.0 v1.1.0\n'
+    else printf 'v1.1.0 v1.1.1\n'; fi
+}
+update_components < <(printf '2\ny\n')
+test "$(docker inspect --type container --format '{{.Config.Image}}' remnashop-cabinet)" = ghcr.io/remnashop/remnashop-cabinet:v1.1.1
+test "$shop_id" = "$(shop ps -q remnashop)"
+test "$database_id" = "$(shop ps -q remnashop-db)"
+test "$before" = "$(sha256sum "$SHOP/.env" "$SHOP/docker-compose.yml" "$SHOP/cabinet/.env" "$cabinet_base")"
+find_installation
+cabinet config --images | grep -Fx 'ghcr.io/remnashop/remnashop-cabinet:v1.1.1'
+curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:5010/api/auth/methods |
+    python3 -c 'import json,sys; assert "telegram_webapp" in json.load(sys.stdin)'
+
 routes() {
     local code
     local -a shop_https=(curl -kfsS --noproxy '*' --resolve shop.example.com:443:127.0.0.1)

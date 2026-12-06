@@ -32,6 +32,8 @@ def main():
                 'source ./install.sh; DATA=$1; ENTRY="$1/action.sh"; '
                 'INSTALLER_LINK="$1/not-installed"; SHOP_HOME="$1/shop"; '
                 'fetch_release_tag() { printf "v0.0.3-rc.1\\n"; }; '
+                'component_status() { if [[ $1 == shop ]]; then printf "v1.1.0 v1.1.0\\n"; '
+                'else printf "v1.1.0 v1.1.1\\n"; fi; }; '
                 'docker() { return 1; }; tui_run',
                 "tui-pty", temporary,
             ],
@@ -60,9 +62,11 @@ def main():
 
         try:
             wait_for("Доступна v0.0.3-rc.1".encode())
-            for action in range(1, 10):
+            wait_for("U. ! Доступно обновление".encode())
+            wait_for("v1.1.0 → v1.1.1".encode())
+            for action in [*"123456789", "u"]:
                 started = len(transcript)
-                os.write(master, str(action).encode())
+                os.write(master, action.upper().encode())
                 wait_for(f"ACTION:{action}".encode(), started)
                 wait_for("вернуться в меню".encode(), started)
                 screen = transcript[started:]

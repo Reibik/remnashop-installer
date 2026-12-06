@@ -6,6 +6,7 @@ CABINET_PROJECT=''
 CABINET_DIR=''
 SHOP_FILES=()
 CABINET_FILES=()
+MANAGED_IMAGE_HEADER='# Remnashop Installer managed images'
 
 compose_file() {
     local directory=$1 service=$2 name
@@ -77,16 +78,31 @@ show_installation() {
     if cabinet_exists; then say "Кабинет найден: $(cabinet_dir)."; else say 'Кабинет не обнаружен.'; fi
 }
 compose_project() {
-    local directory=$1 project=$2 path
-    shift 2
+    local directory=$1 project=$2 component=$3 path override name
+    shift 3
     local -a flags=(--project-directory "$directory")
+    local -a components=("$component")
+    local -A included=()
+    if [[ $SHOP == "$CABINET_DIR" && $SHOP_PROJECT == "$CABINET_PROJECT" &&
+        ${SHOP_FILES[0]:-} == "${CABINET_FILES[0]:-}" ]]; then
+        components=(shop cabinet)
+    fi
     if [[ -n $project ]]; then flags+=(--project-name "$project"); fi
     while [[ $1 != -- ]]; do
         path=$1
         flags+=(-f "$path")
+        included["$path"]=1
         shift
     done
     shift
+    for name in "${components[@]}"; do
+        override="$directory/.remnashop-installer-$name-images.yml"
+        if [[ ! ${included[$override]+yes} && -f $override ]] &&
+            grep -Fxq -- "$MANAGED_IMAGE_HEADER" "$override"; then
+            flags+=(-f "$override")
+        fi
+    done
+    if [[ -n ${COMPOSE_EXTRA_IMAGE_FILE:-} ]]; then flags+=(-f "$COMPOSE_EXTRA_IMAGE_FILE"); fi
     docker compose "${flags[@]}" "$@"
 }
 shop() {
@@ -96,7 +112,7 @@ shop() {
         file=$(compose_file "$SHOP" remnashop) || return
         mapfile -t files < <(compose_files "$file")
     fi
-    compose_project "$SHOP" "$SHOP_PROJECT" "${files[@]}" -- "$@"
+    compose_project "$SHOP" "$SHOP_PROJECT" shop "${files[@]}" -- "$@"
 }
 cabinet() {
     local directory file
@@ -106,7 +122,7 @@ cabinet() {
         file=$(compose_file "$directory" remnashop-cabinet) || return
         mapfile -t files < <(compose_files "$file")
     fi
-    compose_project "$directory" "$CABINET_PROJECT" "${files[@]}" -- "$@"
+    compose_project "$directory" "$CABINET_PROJECT" cabinet "${files[@]}" -- "$@"
 }
 shop_services() {
     local services service
@@ -407,6 +423,205 @@ restart_stack() {
     if cabinet_exists; then cabinet restart remnashop-cabinet; fi
     wait_http http://127.0.0.1:5000/readyz
 }
+component_image() {
+    case $1 in
+        shop) say ghcr.io/remnashop/remnashop ;;
+        cabinet) say ghcr.io/remnashop/remnashop-cabinet ;;
+    esac
+}
+component_local() {
+    local component=$1 container=remnashop ref digest repository tag arch='-' os='-'
+    if [[ $component == cabinet ]]; then container=remnashop-cabinet; fi
+    if ! read -r ref digest < <(timeout 3 docker inspect --type container --format '{{.Config.Image}} {{.Image}}' "$container" 2>/dev/null); then
+        say '- - - -'
+        return
+    fi
+    repository=$(component_image "$component")
+    case $ref in
+        "$repository") tag='?' ;;
+        "$repository":*) tag=${ref#"$repository:"}; component_tag "$tag" || tag='?' ;;
+        "$repository"@sha256:*) tag='?' ;;
+        *) say '~ - - -'; return ;;
+    esac
+    if [[ $tag == '?' && $digest =~ ^sha256:[a-f0-9]{64}$ ]]; then
+        read -r arch os < <(timeout 3 docker image inspect --format '{{.Architecture}} {{.Os}}' "$digest" 2>/dev/null) || true
+    fi
+    printf '%s %s %s %s\n' "$tag" "${digest:--}" "${arch:--}" "${os:--}"
+}
+component_status() {
+    local tag digest arch os
+    read -r tag digest arch os < <(component_local "$1")
+    case $tag in
+        -|'~') printf '%s -\n' "$tag" ;;
+        *) component_remote "$1" "$tag" "$digest" "$arch" "$os" || printf '%s !\n' "$tag" ;;
+    esac
+}
+component_newer() {
+    component_tag "$1" && component_tag "$2" && version_newer "${2#v}" "${1#v}"
+}
+component_compatible() {
+    component_tag "$1" && component_tag "$2" && [[ ${1%.*} == "${2%.*}" ]]
+}
+
+prepare_component_images() {
+    local component=$1 tag=$2 directory=$3 stage=$4 config repository
+    local compose=shop
+    if [[ $component == cabinet ]]; then compose=cabinet; fi
+    repository=$(component_image "$component")
+    config=$("$compose" --profile '*' config --format json) || return
+    python3 -c '
+import json
+import re
+import sys
+
+component, repo, tag, header = sys.argv[1:]
+services = json.load(sys.stdin)["services"]
+units = ("remnashop-cabinet",) if component == "cabinet" else (
+    "remnashop", "remnashop-telegram", "remnashop-worker",
+    "remnashop-scheduler", "remnashop-admin-api",
+)
+if units[0] not in services:
+    sys.exit("Обязательный сервис отсутствует в Compose.")
+print(header)
+print("services:")
+for unit in units:
+    if unit not in services:
+        continue
+    reference = services[unit].get("image", "")
+    suffix = "-telegram" if unit == "remnashop-telegram" else ""
+    allowed = rf"{re.escape(repo)}:(?:latest|v[0-9]+\.[0-9]+\.[0-9]+){suffix}"
+    if services[unit].get("build") or not re.fullmatch(allowed, reference):
+        sys.exit(f"{unit}: Compose использует нестандартный образ. Проверьте конфигурацию.")
+    print(f"  {unit}:\n    image: {repo}:{tag}{suffix}")
+' "$component" "$repository" "$tag" "$MANAGED_IMAGE_HEADER" <<< "$config" > "$stage" || return
+    local services
+    local -a running=()
+    services=$("$compose" ps --status running --services) || return
+    mapfile -t running <<< "$services"
+    COMPONENT_SERVICES=()
+    local service
+    for service in "${running[@]}"; do
+        if [[ $service =~ ^[a-z0-9-]+$ ]] && grep -Fxq -- "  $service:" "$stage"; then
+            COMPONENT_SERVICES+=("$service")
+        fi
+    done
+    if [[ $component == shop ]]; then service=remnashop; else service=remnashop-cabinet; fi
+    printf '%s\n' "${COMPONENT_SERVICES[@]}" | grep -Fxq -- "$service" ||
+        die "В $directory должен работать сервис $service."
+}
+
+apply_component_updates() (
+    local shop_tag=$1 cabinet_tag=$2 shop_stage='' cabinet_stage='' directory shop_file cabinet_file available docker_root
+    local -a shop_units=() cabinet_units=() workers=()
+    trap 'rm -f -- "${shop_stage:-}" "${cabinet_stage:-}"' EXIT
+    docker_root=$(docker info --format '{{.DockerRootDir}}')
+    available=$(df -Pm "$docker_root" | awk 'END{print $4}')
+    [[ $available =~ ^[0-9]+$ ]] && ((available >= 1024)) ||
+        die 'Для загрузки образов освободите хотя бы 1 ГиБ на разделе Docker.'
+    shop_file="$SHOP/.remnashop-installer-shop-images.yml"
+    directory=$(cabinet_dir)
+    cabinet_file="$directory/.remnashop-installer-cabinet-images.yml"
+    if [[ -n $shop_tag ]]; then
+        guard_image_override "$shop_file"
+        shop_stage=$(mktemp "$SHOP/.remnashop-images.XXXXXX")
+        prepare_component_images shop "$shop_tag" "$SHOP" "$shop_stage"
+        shop_units=("${COMPONENT_SERVICES[@]}")
+        local service
+        for service in "${shop_units[@]}"; do
+            if [[ $service != remnashop ]]; then workers+=("$service"); fi
+        done
+        COMPOSE_EXTRA_IMAGE_FILE=$shop_stage shop config -q
+    fi
+    if [[ -n $cabinet_tag ]]; then
+        guard_image_override "$cabinet_file"
+        cabinet_stage=$(mktemp "$directory/.remnashop-images.XXXXXX")
+        prepare_component_images cabinet "$cabinet_tag" "$directory" "$cabinet_stage"
+        cabinet_units=("${COMPONENT_SERVICES[@]}")
+        COMPOSE_EXTRA_IMAGE_FILE=$cabinet_stage cabinet config -q
+    fi
+    backup_stack
+    if [[ -n $shop_stage ]]; then COMPOSE_EXTRA_IMAGE_FILE=$shop_stage shop pull "${shop_units[@]}"; fi
+    if [[ -n $cabinet_stage ]]; then COMPOSE_EXTRA_IMAGE_FILE=$cabinet_stage cabinet pull "${cabinet_units[@]}"; fi
+    if [[ -n $shop_stage ]]; then
+        mv -fT -- "$shop_stage" "$shop_file"
+        if (("${#workers[@]}")); then shop stop "${workers[@]}"; fi
+        if ! shop up -d --no-deps --wait --wait-timeout 480 remnashop; then
+            die 'API не стало готово. Кабинет ещё не обновлён. Проверьте логи и резервную копию перед восстановлением.'
+        fi
+        if (("${#workers[@]}")); then shop up -d --no-deps --wait --wait-timeout 180 "${workers[@]}"; fi
+        say "Remnashop обновлён до $shop_tag."
+    fi
+    if [[ -n $cabinet_stage ]]; then
+        mv -fT -- "$cabinet_stage" "$cabinet_file"
+        cabinet up -d --no-deps --wait --wait-timeout 120 "${cabinet_units[@]}"
+        local attempt
+        for attempt in {1..15}; do
+            if cabinet exec -T remnashop-cabinet wget -q -O /dev/null http://127.0.0.1/; then break; fi
+            sleep 2
+        done
+        if ((attempt == 15)); then
+            cabinet exec -T remnashop-cabinet wget -q -O /dev/null http://127.0.0.1/ ||
+                die 'Кабинет запущен, но HTTP-проверка не прошла. Проверьте логи и резервную копию.'
+        fi
+        say "Кабинет обновлён до $cabinet_tag."
+    fi
+)
+guard_image_override() {
+    if [[ -e $1 || -L $1 ]]; then
+        [[ -f $1 && ! -L $1 ]] && grep -Fxq -- "$MANAGED_IMAGE_HEADER" "$1" ||
+            die "Файл $1 уже занят. Проверьте файлы Compose."
+    fi
+}
+
+update_components() {
+    local shop_current shop_latest cabinet_current cabinet_latest choice shop_target='' cabinet_target=''
+    say 'Проверяем стабильные релизы Remnashop и кабинета…'
+    read -r shop_current shop_latest < <(component_status shop)
+    read -r cabinet_current cabinet_latest < <(component_status cabinet)
+    say "Remnashop   $(component_version_text "$shop_current" "$shop_latest")"
+    say "Кабинет     $(component_version_text "$cabinet_current" "$cabinet_latest")"
+    if component_newer "$shop_current" "$shop_latest" && [[ $shop_current == v1.* && $shop_latest == v1.* ]]; then
+        if [[ $cabinet_current == '-' ]] && ! cabinet_exists; then
+            shop_target=$shop_latest
+        elif component_compatible "$shop_latest" "$cabinet_current"; then
+            shop_target=$shop_latest
+        elif component_newer "$cabinet_current" "$cabinet_latest" &&
+            component_compatible "$shop_latest" "$cabinet_latest"; then
+            shop_target=$shop_latest
+            cabinet_target=$cabinet_latest
+        fi
+    fi
+    if [[ -n $shop_target ]]; then
+        if [[ -n $cabinet_target ]]; then
+            say "1. Обновить Remnashop до $shop_target, затем кабинет до $cabinet_target"
+        else
+            say "1. Обновить Remnashop до $shop_target"
+        fi
+    fi
+    local cabinet_only=''
+    if component_newer "$cabinet_current" "$cabinet_latest" &&
+        component_compatible "$shop_current" "$cabinet_latest"; then
+        cabinet_only=$cabinet_latest
+        say "2. Обновить кабинет до $cabinet_only"
+    fi
+    if [[ -z $shop_target && -z $cabinet_only ]]; then
+        say 'Совместимого обновления для установки из меню нет.'
+        say 'Версии и требования: https://remnashop.dev/docs/getting-started/requirements/'
+        return
+    fi
+    say '0. Назад'
+    read -rp 'Выберите действие: ' choice || return 0
+    case $choice in
+        1) [[ -n $shop_target ]] || die 'Этот вариант недоступен.' ;;
+        2) [[ -n $cabinet_only ]] || die 'Этот вариант недоступен.'; shop_target=''; cabinet_target=$cabinet_only ;;
+        0|'') return 0 ;;
+        *) die 'Неизвестный вариант.' ;;
+    esac
+    say 'Примечания к релизам: https://remnashop.dev/docs/overview/whats-new/'
+    confirm 'Создать резервную копию и применить обновление? Сервисы могут быть временно недоступны.' || return 0
+    apply_component_updates "$shop_target" "$cabinet_target"
+}
+
 snapshot_project() {
     local target=$1 directory=$2 file index=0 copy
     shift 2

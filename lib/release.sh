@@ -13,6 +13,74 @@ version_newer() {
     fi
     [[ $(printf '%s\n' "$1" "$2" | sort -V | tail -n 1) == "$1" ]]
 }
+component_tag() { [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+
+component_remote() {
+    timeout 28 python3 - "$@" <<'PY'
+import json
+import re
+import sys
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+component, installed, image_id, arch, os = sys.argv[1:]
+repo = {"shop": "remnashop", "cabinet": "cabinet"}[component]
+image = {"shop": "remnashop", "cabinet": "remnashop-cabinet"}[component]
+api = f"https://api.github.com/repos/remnashop/{repo}/releases"
+registry = f"https://ghcr.io/v2/remnashop/{image}/manifests"
+accept = ", ".join((
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+))
+
+def fetch(url, **headers):
+    headers["User-Agent"] = "remnashop-installer"
+    with urlopen(Request(url, headers=headers), timeout=3) as response:
+        return json.load(response)
+
+def stable(release):
+    tag = release.get("tag_name", "")
+    if not release.get("prerelease") and not release.get("draft") and re.fullmatch(r"v\d+\.\d+\.\d+", tag, re.ASCII):
+        return tag
+    return None
+
+def matches(tag, token):
+    manifest = fetch(f"{registry}/{tag}", Accept=accept, Authorization=f"Bearer {token}")
+    if "manifests" not in manifest:
+        return manifest.get("config", {}).get("digest") == image_id
+    for candidate in manifest["manifests"]:
+        platform = candidate.get("platform", {})
+        digest = candidate.get("digest", "")
+        if (platform.get("architecture"), platform.get("os")) != (arch, os):
+            continue
+        if re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and matches(digest, token):
+            return True
+    return False
+
+latest = stable(fetch(f"{api}/latest"))
+if not latest:
+    sys.exit(1)
+if installed == "?" and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+    try:
+        token = fetch(f"https://ghcr.io/token?service=ghcr.io&scope=repository:remnashop/{image}:pull")["token"]
+        if matches(latest, token):
+            installed = latest
+        else:
+            for release in fetch(f"{api}?per_page=8"):
+                tag = stable(release)
+                try:
+                    if tag and tag != latest and matches(tag, token):
+                        installed = tag
+                        break
+                except URLError:
+                    continue
+    except (URLError, TimeoutError, ValueError, KeyError):
+        pass
+print(installed, latest)
+PY
+}
 register_version() (
     local src=$1 release=$2 target parent link current stage link_tmp
     valid_version "$release" || die 'Недопустимый номер версии.'
