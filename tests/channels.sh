@@ -51,7 +51,10 @@ sed 's/^VERSION=.*/VERSION=0.0.2-rc.3/' "$root/install.sh" > "$tmp/preview-sourc
 cp -R -- "$root/lib" "$root/templates" "$tmp/preview-source/"
 tar -C "$tmp/preview-source" -czf "$tmp/package.tar.gz" install.sh lib templates
 sha256sum "$tmp/package.tar.gz" > "$tmp/package.sha256"
-tar -C "$root" -czf "$tmp/stable.tar.gz" install.sh lib templates
+mkdir "$tmp/stable-source"
+sed 's/^VERSION=.*/VERSION=0.0.2/' "$root/install.sh" > "$tmp/stable-source/install.sh"
+cp -R -- "$root/lib" "$root/templates" "$tmp/stable-source/"
+tar -C "$tmp/stable-source" -czf "$tmp/stable.tar.gz" install.sh lib templates
 sha256sum "$tmp/stable.tar.gz" > "$tmp/stable.sha256"
 
 switch_installer prerelease first
@@ -59,7 +62,7 @@ test "$(read_channel)" = prerelease
 test "$(bash "$INSTALLER_LINK" --version)" = 0.0.2-rc.3
 printf 'y\n' | switch_installer stable switch
 test "$(read_channel)" = stable
-test "$(bash "$INSTALLER_LINK" --version)" = "$VERSION"
+test "$(bash "$INSTALLER_LINK" --version)" = 0.0.2
 active_path=$(readlink "$INSTALLER_LINK")
 printf '%064d\n' 0 > "$tmp/package.sha256"
 if (switch_installer prerelease first); then exit 1; fi
