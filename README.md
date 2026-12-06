@@ -1,15 +1,15 @@
 # Remnashop Installer
 
-![Release v0.0.1](https://img.shields.io/badge/release-v0.0.1-0e817e)
+![Release v0.0.2](https://img.shields.io/badge/release-v0.0.2-0e817e)
 ![Ubuntu 24.04 LTS](https://img.shields.io/badge/Ubuntu-24.04%20LTS-E95420)
 ![Runtime](https://img.shields.io/badge/runtime-Docker%20Compose-2496ED)
 [![Installer checks](https://github.com/Reibik/remnashop-installer/actions/workflows/checks.yml/badge.svg)](https://github.com/Reibik/remnashop-installer/actions/workflows/checks.yml)
 
-Установщик разворачивает Remnashop с Telegram-ботом и веб-кабинетом, подключает магазин к действующей Remnawave и помогает настроить HTTPS. Версия установщика — **0.0.1**, версии образов Remnashop и кабинета — **1.1.0**.
+Установщик разворачивает Remnashop с Telegram-ботом и веб-кабинетом, подключает магазин к действующей Remnawave и помогает настроить HTTPS. Стабильная версия установщика — **0.0.2**, версии образов для новой установки — **1.1.0**.
 
 ![Меню Remnashop Installer с панелью версий](docs/menu-preview.png)
 
-> **Ветка dev, версия 0.0.2-rc.3.** Цифры 1–9 открывают действия в том же окне, 0 закрывает установщик. Общая панель показывает версии установщика, Remnashop и кабинета, канал и результат фоновой проверки. Экран действия сохраняет панель сверху и прокручивает вывод под ней, если высоты окна достаточно. На узком экране сведения о версиях выводятся под заголовком. Для проверки обнаружения без изменений используйте `sudo bash install.sh --detect`.
+Цифры **1–9** открывают действия в том же окне, **0** закрывает установщик. Общая панель показывает версии установщика, Remnashop и кабинета, канал и результат фоновой проверки. Экран действия сохраняет панель сверху и прокручивает вывод под ней, если высоты окна достаточно. На узком экране сведения о версиях выводятся под заголовком. Для проверки обнаружения без изменений используйте `sudo bash install.sh --detect`.
 
 ![Экран обновления с общей панелью состояния](docs/action-preview.png)
 
@@ -20,19 +20,19 @@
 ### С выбором канала
 
 ```bash
-git clone --branch dev https://github.com/Reibik/remnashop-installer.git
+git clone https://github.com/Reibik/remnashop-installer.git
 cd remnashop-installer
 sudo bash install.sh
 ```
 
 Для выбора канала нужны `git`, `curl` и `python3`. В первый раз выберите **Release** (стабильный, по умолчанию) или **Pre-release** (из ветки `dev`). Скрипт загружает архив опубликованного тега, проверяет его SHA-256 и сохраняет канал в `/opt/remnashop-installer/channel`.
 
-В предварительной версии пункт **9 → 2** переключает установщик на Release, даже если его номер меньше. Стабильный v0.0.1 умеет обновлять только стабильные релизы. Чтобы снова открыть выбор из этой версии, запустите `sudo bash install.sh --channel` из клона ветки `dev`.
+Пункт **9 → 2** переключает установщик на Release, а **9 → 3** выбирает Pre-release. Если сейчас установлен v0.0.1, откройте пункт **9**, чтобы обновиться до v0.0.2. Если установлен один из кандидатов v0.0.2, выберите **9 → 2**.
 
 ### С конкретным стабильным релизом
 
 ```bash
-release=v0.0.1
+release=v0.0.2
 asset="remnashop-installer-$release.tar.gz"
 base="https://github.com/Reibik/remnashop-installer/releases/download/$release"
 mkdir -p remnashop-installer && cd remnashop-installer
@@ -40,6 +40,8 @@ curl -fLO "$base/$asset"
 curl -fLO "$base/$asset.sha256"
 sha256sum -c "$asset.sha256" && tar -xzf "$asset" && sudo bash install.sh
 ```
+
+При первом запуске выберите **Release**, чтобы использовать стабильный выпуск.
 
 Команда `bash install.sh --check` проверяет хост и ничего на нём не меняет. Команда `bash install.sh --preview` показывает меню. После установки оно доступно через `sudo remnashop-installer`.
 

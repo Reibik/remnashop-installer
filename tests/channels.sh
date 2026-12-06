@@ -34,32 +34,32 @@ curl() {
     done
     case ${*: -1} in
         */releases/latest)
-            printf '%s\n' '{"tag_name":"v0.0.1","draft":false,"prerelease":false,"assets":[{"name":"remnashop-installer-v0.0.1.tar.gz"},{"name":"remnashop-installer-v0.0.1.tar.gz.sha256"}]}' ;;
+            printf '%s\n' '{"tag_name":"v0.0.2","draft":false,"prerelease":false,"assets":[{"name":"remnashop-installer-v0.0.2.tar.gz"},{"name":"remnashop-installer-v0.0.2.tar.gz.sha256"}]}' ;;
         */releases\?per_page=100) fixture ;;
-        */download/v0.0.1/*.tar.gz) cp -- "$fixtures/stable.tar.gz" "$dest" ;;
-        */download/v0.0.1/*.sha256) cp -- "$fixtures/stable.sha256" "$dest" ;;
+        */download/v0.0.2/*.tar.gz) cp -- "$fixtures/stable.tar.gz" "$dest" ;;
+        */download/v0.0.2/*.sha256) cp -- "$fixtures/stable.sha256" "$dest" ;;
         */download/v0.0.2-rc.3/*.tar.gz) cp -- "$fixtures/package.tar.gz" "$dest" ;;
         */download/v0.0.2-rc.3/*.sha256) cp -- "$fixtures/package.sha256" "$dest" ;;
         *) return 1 ;;
     esac
 }
-test "$(fetch_release_tag stable)" = v0.0.1
+test "$(fetch_release_tag stable)" = v0.0.2
 test "$(fetch_release_tag prerelease)" = v0.0.2-rc.3
 
-tar -C "$root" -czf "$tmp/package.tar.gz" install.sh lib templates
+mkdir "$tmp/preview-source"
+sed 's/^VERSION=.*/VERSION=0.0.2-rc.3/' "$root/install.sh" > "$tmp/preview-source/install.sh"
+cp -R -- "$root/lib" "$root/templates" "$tmp/preview-source/"
+tar -C "$tmp/preview-source" -czf "$tmp/package.tar.gz" install.sh lib templates
 sha256sum "$tmp/package.tar.gz" > "$tmp/package.sha256"
-mkdir "$tmp/stable-source"
-sed 's/^VERSION=.*/VERSION=0.0.1/' "$root/install.sh" > "$tmp/stable-source/install.sh"
-cp -R -- "$root/lib" "$root/templates" "$tmp/stable-source/"
-tar -C "$tmp/stable-source" -czf "$tmp/stable.tar.gz" install.sh lib templates
+tar -C "$root" -czf "$tmp/stable.tar.gz" install.sh lib templates
 sha256sum "$tmp/stable.tar.gz" > "$tmp/stable.sha256"
 
 switch_installer prerelease first
 test "$(read_channel)" = prerelease
-test "$(bash "$INSTALLER_LINK" --version)" = "$VERSION"
+test "$(bash "$INSTALLER_LINK" --version)" = 0.0.2-rc.3
 printf 'y\n' | switch_installer stable switch
 test "$(read_channel)" = stable
-test "$(bash "$INSTALLER_LINK" --version)" = 0.0.1
+test "$(bash "$INSTALLER_LINK" --version)" = "$VERSION"
 active_path=$(readlink "$INSTALLER_LINK")
 printf '%064d\n' 0 > "$tmp/package.sha256"
 if (switch_installer prerelease first); then exit 1; fi

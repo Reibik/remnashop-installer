@@ -31,7 +31,7 @@ def main():
                 "bash", "-c",
                 'source ./install.sh; DATA=$1; ENTRY="$1/action.sh"; '
                 'INSTALLER_LINK="$1/not-installed"; SHOP_HOME="$1/shop"; '
-                'fetch_release_tag() { printf "v0.0.2-rc.10\\n"; }; '
+                'fetch_release_tag() { printf "v0.0.3-rc.1\\n"; }; '
                 'docker() { return 1; }; tui_run',
                 "tui-pty", temporary,
             ],
@@ -59,7 +59,7 @@ def main():
             assert needle in transcript[start:], transcript.decode(errors="replace")
 
         try:
-            wait_for("Доступна v0.0.2-rc.10".encode())
+            wait_for("Доступна v0.0.3-rc.1".encode())
             for action in range(1, 10):
                 started = len(transcript)
                 os.write(master, str(action).encode())
@@ -68,7 +68,7 @@ def main():
                 screen = transcript[started:]
                 assert "ОПЕРАЦИЯ".encode() in screen
                 assert "ВЕРСИИ".encode() in screen
-                assert "Доступна v0.0.2-rc.10".encode() in screen
+                assert "Доступна v0.0.3-rc.1".encode() in screen
                 assert re.search(rb"\x1b\[\d+;\d+r", screen)
                 assert b"OUTPUT:35" in screen
                 assert b"\x1b[?1049l" not in screen

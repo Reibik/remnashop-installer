@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.2-rc.3
+VERSION=0.0.2
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
