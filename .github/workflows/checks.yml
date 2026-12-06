@@ -13,6 +13,7 @@ jobs:
           for script in install.sh lib/*.sh tests/*.sh; do bash -n "$script"; done
           shellcheck -x -S warning install.sh lib/*.sh tests/*.sh
           bash tests/smoke.sh
+          bash tests/discovery.sh
   docker-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 18

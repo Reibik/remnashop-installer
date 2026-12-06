@@ -1,9 +1,127 @@
 #!/usr/bin/env bash
 
 APP_IMAGE=ghcr.io/remnashop/remnashop:v1.1.0
-shop() { docker compose --project-directory "$SHOP" -f "$SHOP/docker-compose.yml" "$@"; }
-cabinet() { docker compose --project-directory "$SHOP/cabinet" -f "$SHOP/cabinet/docker-compose.yml" "$@"; }
-cabinet_exists() { [[ -f $SHOP/cabinet/docker-compose.yml ]]; }
+SHOP_PROJECT=''
+CABINET_PROJECT=''
+CABINET_DIR=''
+SHOP_FILES=()
+CABINET_FILES=()
+
+compose_file() {
+    local directory=$1 service=$2 name
+    for name in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+        if [[ -f $directory/$name ]] && grep -Eq "^[[:blank:]]+$service:[[:blank:]]*(#.*)?$" "$directory/$name"; then
+            printf '%s\n' "$directory/$name"
+            return
+        fi
+    done
+    return 1
+}
+compose_files() {
+    local file=$1 stem alt
+    printf '%s\n' "$file"
+    stem=${file%.*}
+    for alt in "$stem.override.yaml" "$stem.override.yml"; do
+        if [[ -f $alt ]]; then
+            printf '%s\n' "$alt"
+            break
+        fi
+    done
+}
+compose_labels() {
+    local service=$1 info name path files
+    local -a paths
+    info=$(docker inspect --type container --format '{{index .Config.Labels "com.docker.compose.service"}}{{printf "\t"}}{{index .Config.Labels "com.docker.compose.project"}}{{printf "\t"}}{{index .Config.Labels "com.docker.compose.project.working_dir"}}{{printf "\t"}}{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$service" 2>/dev/null) || return 1
+    IFS=$'\t' read -r name FOUND_PROJECT FOUND_DIR files <<< "$info"
+    [[ $name == "$service" && $FOUND_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ && $FOUND_DIR == /* && -d $FOUND_DIR && -n $files ]] || return 1
+    IFS=, read -ra paths <<< "$files"
+    FOUND_FILES=()
+    for path in "${paths[@]}"; do
+        [[ $path == /* ]] || path="$FOUND_DIR/$path"
+        [[ -f $path && -r $path ]] || return 1
+        FOUND_FILES+=("$path")
+    done
+    ((${#FOUND_FILES[@]} > 0))
+}
+find_installation() {
+    local file
+    SHOP=$SHOP_HOME
+    SHOP_PROJECT=''
+    SHOP_FILES=()
+    CABINET_PROJECT=''
+    CABINET_FILES=()
+    if compose_labels remnashop; then
+        SHOP=$FOUND_DIR
+        SHOP_PROJECT=$FOUND_PROJECT
+        SHOP_FILES=("${FOUND_FILES[@]}")
+    elif file=$(compose_file "$SHOP" remnashop); then
+        mapfile -t SHOP_FILES < <(compose_files "$file")
+    fi
+    CABINET_DIR="$SHOP/cabinet"
+    if compose_labels remnashop-cabinet; then
+        CABINET_DIR=$FOUND_DIR
+        CABINET_PROJECT=$FOUND_PROJECT
+        CABINET_FILES=("${FOUND_FILES[@]}")
+    elif file=$(compose_file "$CABINET_DIR" remnashop-cabinet); then
+        mapfile -t CABINET_FILES < <(compose_files "$file")
+    elif file=$(compose_file "$SHOP" remnashop-cabinet); then
+        CABINET_DIR=$SHOP
+        mapfile -t CABINET_FILES < <(compose_files "$file")
+    fi
+}
+cabinet_dir() { printf '%s\n' "${CABINET_DIR:-$SHOP/cabinet}"; }
+shop_exists() { ((${#SHOP_FILES[@]})) || compose_file "$SHOP" remnashop >/dev/null; }
+cabinet_exists() { ((${#CABINET_FILES[@]})) || compose_file "$(cabinet_dir)" remnashop-cabinet >/dev/null; }
+show_installation() {
+    if shop_exists; then say "Remnashop найден: $SHOP."; else say 'Remnashop не обнаружен.'; fi
+    if cabinet_exists; then say "Кабинет найден: $(cabinet_dir)."; else say 'Кабинет не обнаружен.'; fi
+}
+compose_project() {
+    local directory=$1 project=$2 path
+    shift 2
+    local -a flags=(--project-directory "$directory")
+    if [[ -n $project ]]; then flags+=(--project-name "$project"); fi
+    while [[ $1 != -- ]]; do
+        path=$1
+        flags+=(-f "$path")
+        shift
+    done
+    shift
+    docker compose "${flags[@]}" "$@"
+}
+shop() {
+    local file
+    local -a files=("${SHOP_FILES[@]}")
+    if ((${#files[@]} == 0)); then
+        file=$(compose_file "$SHOP" remnashop) || return
+        mapfile -t files < <(compose_files "$file")
+    fi
+    compose_project "$SHOP" "$SHOP_PROJECT" "${files[@]}" -- "$@"
+}
+cabinet() {
+    local directory file
+    local -a files=("${CABINET_FILES[@]}")
+    directory=$(cabinet_dir)
+    if ((${#files[@]} == 0)); then
+        file=$(compose_file "$directory" remnashop-cabinet) || return
+        mapfile -t files < <(compose_files "$file")
+    fi
+    compose_project "$directory" "$CABINET_PROJECT" "${files[@]}" -- "$@"
+}
+shop_services() {
+    local services service
+    local -a units=()
+    services=$(shop config --services) || return
+    while IFS= read -r service; do
+        case $service in
+            remnashop|remnashop-db|remnashop-redis|remnashop-telegram|remnashop-worker|remnashop-scheduler|remnashop-admin-api)
+                units+=("$service")
+                ;;
+        esac
+    done <<< "$services"
+    ((${#units[@]})) || die 'В Compose не обнаружены сервисы Remnashop.'
+    shop "$@" "${units[@]}"
+}
 read_panel() {
     local method release
     read -rp 'Remnawave: [1] HTTPS-домен, [2] локальная Docker-сеть (1): ' method
@@ -87,29 +205,30 @@ wait_http() {
     return 1
 }
 create_cabinet_files() {
-    local domain=$1 secret=$2
-    mkdir -p -- "$SHOP/cabinet"
-    install -m 600 "$ROOT/templates/cabinet.yml" "$SHOP/cabinet/docker-compose.yml"
-    env_set "$SHOP/cabinet/.env" API_URL http://remnashop:5000
-    env_set "$SHOP/cabinet/.env" CABINET_PROXY_SECRET "$secret"
+    local domain=$1 secret=$2 directory
+    directory=$(cabinet_dir)
+    mkdir -p -- "$directory"
+    install -m 600 "$ROOT/templates/cabinet.yml" "$directory/docker-compose.yml"
+    env_set "$directory/.env" API_URL http://remnashop:5000
+    env_set "$directory/.env" CABINET_PROXY_SECRET "$secret"
     env_set "$SHOP/.env" CABINET_DOMAIN "$domain"
     env_set "$SHOP/.env" CABINET_PROXY_SECRET "$secret"
 }
 install_stack() {
     local shop_domain cabinet_domain secret service target stage
-    if [[ -f $SHOP/.env || -f $SHOP/docker-compose.yml ]]; then
-        need_shop
-        say 'Существующая конфигурация обнаружена. Продолжаем запуск с её настройками.'
+    if shop_exists; then
+        show_installation
         if cabinet_exists; then
-            start_services
-            register_version "$ROOT" "$VERSION"
-            setup_proxy
-            show_webhook_hint
+            say 'Используйте пункты обслуживания для найденных проектов.'
         else
+            need_shop
+            need_docker
             add_cabinet
         fi
         return
     fi
+    if cabinet_exists; then die 'Обнаружен отдельный кабинет. Проверьте проект Compose магазина перед установкой.'; fi
+    [[ ! -e $SHOP ]] || die "Каталог $SHOP уже существует. Проверьте конфигурацию."
     for service in remnashop remnashop-db remnashop-redis remnashop-telegram remnashop-cabinet; do
         if docker container inspect "$service" >/dev/null 2>&1; then
             die "Контейнер $service уже существует. Проверьте проект Compose."
@@ -124,12 +243,12 @@ install_stack() {
     cabinet_domain=$(read_domain 'Домен кабинета')
     [[ $shop_domain != "$cabinet_domain" ]] || die 'Для кабинета нужен отдельный домен.'
     read_panel
-    [[ ! -e $SHOP ]] || die "Каталог $SHOP уже существует. Проверьте конфигурацию."
     target=$SHOP
     stage=$(mktemp -d "$target.stage.XXXXXX")
     (
         trap 'if [[ -d $stage ]]; then rm -rf -- "$stage"; fi' EXIT
         SHOP=$stage
+        CABINET_DIR="$stage/cabinet"
         install -m 600 "$ROOT/templates/shop.yml" "$SHOP/docker-compose.yml"
         env_set "$SHOP/.env" APP_DOMAIN "$shop_domain"
         env_set "$SHOP/.env" APP_CRYPT_KEY "$(openssl rand -base64 32)"
@@ -143,6 +262,7 @@ install_stack() {
         cabinet config -q
         mv -T -- "$stage" "$target"
     )
+    CABINET_DIR="$SHOP/cabinet"
     start_services
     register_version "$ROOT" "$VERSION"
     setup_proxy
@@ -152,16 +272,24 @@ start_services() {
     if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then docker network create "$NETWORK" >/dev/null; fi
     shop config -q
     if cabinet_exists; then cabinet config -q; fi
-    shop up -d
+    shop_services up -d
     wait_http http://127.0.0.1:5000/readyz
     if cabinet_exists; then
-        cabinet up -d
+        cabinet up -d --no-deps remnashop-cabinet
         wait_http http://127.0.0.1:5010/
     fi
 }
 add_cabinet() {
-    local domain secret existing
-    if cabinet_exists; then die 'Compose кабинета уже существует. Воспользуйтесь пунктом прокси или перезапуска.'; fi
+    local domain secret existing directory conflict
+    if cabinet_exists; then
+        show_installation
+        say 'Используйте пункты обслуживания для найденных проектов.'
+        return
+    fi
+    directory=$(cabinet_dir)
+    for conflict in .env compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+        [[ ! -e $directory/$conflict ]] || die "Файл $directory/$conflict уже существует. Проверьте его назначение."
+    done
     existing=$(env_get "$SHOP/.env" CABINET_DOMAIN)
     secret=$(env_get "$SHOP/.env" CABINET_PROXY_SECRET)
     if [[ -n $existing ]]; then
@@ -191,11 +319,11 @@ reconfigure_panel() {
     cp -p -- "$SHOP/.env" "$candidate"
     write_panel "$candidate"
     mv -f -- "$candidate" "$SHOP/.env"
-    if shop config -q && shop up -d --pull never && wait_http http://127.0.0.1:5000/readyz; then
+    if shop config -q && shop_services up -d --pull never && wait_http http://127.0.0.1:5000/readyz; then
         show_webhook_hint
     else
         cp -p -- "$backup" "$SHOP/.env"
-        shop up -d --pull never
+        shop_services up -d --pull never
         die 'Настройки подключения восстановлены из копии.'
     fi
 }
@@ -265,8 +393,8 @@ PY
         shop exec -T remnashop-telegram python -c "$runner"
 }
 check_stack() {
-    shop ps
-    if cabinet_exists; then cabinet ps; fi
+    shop_services ps
+    if cabinet_exists; then cabinet ps remnashop-cabinet; fi
     verify_proxy
     if ! telegram_status; then
         say 'Проверьте токен бота и маршрутизацию /api/v1/telegram.'
@@ -275,18 +403,49 @@ check_stack() {
 }
 restart_stack() {
     confirm 'Перезапустить контейнеры проекта Remnashop?' || return 0
-    shop restart
-    if cabinet_exists; then cabinet restart; fi
+    shop_services restart
+    if cabinet_exists; then cabinet restart remnashop-cabinet; fi
     wait_http http://127.0.0.1:5000/readyz
+}
+snapshot_project() {
+    local target=$1 directory=$2 file index=0 copy
+    shift 2
+    mkdir -- "$target"
+    if [[ -f $directory/.env ]]; then cp -p -- "$directory/.env" "$target/.env"; fi
+    printf 'project_directory\t%s\n' "$directory" > "$target/paths.tsv"
+    for file in "$@"; do
+        ((index+=1))
+        copy="$index-${file##*/}"
+        cp -p -- "$file" "$target/$copy"
+        printf '%s\t%s\n' "$copy" "$file" >> "$target/paths.tsv"
+    done
+}
+backup_config() {
+    local out=$1 file directory
+    local -a shop_files=("${SHOP_FILES[@]}") cabinet_files=("${CABINET_FILES[@]}")
+    if ((${#shop_files[@]} == 0)); then
+        file=$(compose_file "$SHOP" remnashop)
+        mapfile -t shop_files < <(compose_files "$file")
+    fi
+    mkdir -- "$out/config"
+    snapshot_project "$out/config/shop" "$SHOP" "${shop_files[@]}"
+    if cabinet_exists; then
+        directory=$(cabinet_dir)
+        if ((${#cabinet_files[@]} == 0)); then
+            file=$(compose_file "$directory" remnashop-cabinet)
+            mapfile -t cabinet_files < <(compose_files "$file")
+        fi
+        snapshot_project "$out/config/cabinet" "$directory" "${cabinet_files[@]}"
+    fi
+    tar -C "$out/config" -czf "$out/config.tar.gz" .
+    rm -rf -- "$out/config"
 }
 backup_stack() {
     local out
     mkdir -p -- "$DATA/backups"
     out=$(mktemp -d "$DATA/backups/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
     trap 'say "Копия не завершена: $out" >&2' ERR
-    local -a config=(.env docker-compose.yml)
-    if cabinet_exists; then config+=(cabinet); fi
-    (cd -- "$SHOP" && tar -czf "$out/config.tar.gz" "${config[@]}")
+    backup_config "$out"
     shop exec -T remnashop-db sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$out/database.dump"
     shop exec -T remnashop-db pg_restore -l < "$out/database.dump" >/dev/null
     shop exec -T remnashop tar --exclude=./backups -C /opt/remnashop/media -cf - . | gzip > "$out/media.tar.gz"

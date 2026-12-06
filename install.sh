@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.1
+VERSION=0.0.2
 GITHUB_REPO=Reibik/remnashop-installer
-SHOP=/opt/remnashop
+SHOP_HOME=/opt/remnashop
+SHOP=$SHOP_HOME
 DATA=/opt/remnashop-installer
 ENTRY=$(realpath -- "${BASH_SOURCE[0]}")
 ROOT=$(dirname -- "$ENTRY")
@@ -20,7 +21,10 @@ source "$ROOT/lib/release.sh"
 say() { printf '%s\n' "$*"; }
 die() { say "$*" >&2; exit 1; }
 need_root() { [[ $EUID -eq 0 ]] || die 'Запустите действие через sudo.'; }
-need_shop() { [[ -f $SHOP/.env && -f $SHOP/docker-compose.yml ]] || die 'Remnashop ещё не настроен.'; }
+need_shop() {
+    shop_exists || die 'Установка Remnashop не обнаружена.'
+    [[ -f $SHOP/.env ]] || die "Файл $SHOP/.env не найден. Проверьте конфигурацию проекта."
+}
 need_docker() { docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 || die 'Docker Engine или Compose недоступен.'; }
 valid_domain() {
     local label
@@ -98,10 +102,10 @@ deps() {
     need_docker
 }
 menu_text() {
-    cat <<'MENU'
+    cat <<MENU
 ╭──────────────────────────────────────────╮
 │          REMNASHOP INSTALLER             │
-│              Release 0.0.1               │
+│              Release $VERSION               │
 ╰──────────────────────────────────────────╯
 
  1. Установить Remnashop и веб-кабинет
@@ -122,15 +126,18 @@ entrypoint() {
         --version) say "$VERSION"; return ;;
         --preview) menu_text; return ;;
         --check) host_checks; return ;;
-        --owner) need_root; need_shop; setup_owner; return ;;
+        --detect) find_installation; show_installation; return ;;
+        --owner) need_root; find_installation; need_shop; setup_owner; return ;;
         --register) need_root; register_version "$ROOT" "$VERSION"; return ;;
         --action) run_action "${2:-}"; return ;;
-        --help|-h) say "Usage: $0 [--version|--preview|--check|--owner|--register]"; return ;;
+        --help|-h) say "Usage: $0 [--version|--preview|--check|--detect|--owner|--register]"; return ;;
         '') ;;
         *) die 'Неизвестный параметр. См. --help.' ;;
     esac
     while true; do
         menu_text
+        find_installation
+        show_installation
         read -rp 'Выберите пункт: ' option || return 0
         if [[ $option == 0 ]]; then return 0; fi
         if [[ $option =~ ^[1-9]$ ]]; then
@@ -146,13 +153,20 @@ run_action() {
     mkdir -p -- "$DATA"
     exec 9>"$DATA/operation.lock"
     flock -n 9 || die 'В другом окне уже выполняется операция.'
+    find_installation
     case $1 in
-        1) host_checks || die 'Хост не подходит для установки.'; deps; install_stack ;;
+        1)
+            if ! shop_exists && ! cabinet_exists; then
+                host_checks || die 'Хост не подходит для установки.'
+                deps
+            fi
+            install_stack
+            ;;
         2) need_docker; need_shop; add_cabinet ;;
         3) need_docker; need_shop; reconfigure_panel ;;
         4) need_shop; setup_proxy ;;
         5) need_docker; need_shop; check_stack ;;
-        6) need_docker; need_shop; shop logs --tail 60; if cabinet_exists; then cabinet logs --tail 30; fi ;;
+        6) need_docker; need_shop; shop_services logs --tail 60; if cabinet_exists; then cabinet logs --tail 30 remnashop-cabinet; fi ;;
         7) need_docker; need_shop; restart_stack ;;
         8) need_docker; need_shop; backup_stack ;;
         9) update_installer ;;

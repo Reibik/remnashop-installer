@@ -63,6 +63,15 @@ if (PANEL_TOKEN=invalid-token; probe_panel); then
 fi
 start_services
 before=$(sha256sum "$SHOP/.env" "$SHOP/cabinet/.env")
+test_shop=$SHOP
+SHOP_HOME="$tmp/empty-default"
+find_installation
+test "$SHOP" = "$test_shop"
+test "$CABINET_DIR" = "$SHOP/cabinet"
+test "$SHOP_PROJECT" = shop
+test "$CABINET_PROJECT" = cabinet
+install_stack
+test "$before" = "$(sha256sum "$SHOP/.env" "$SHOP/cabinet/.env")"
 start_services
 test "$before" = "$(sha256sum "$SHOP/.env" "$SHOP/cabinet/.env")"
 wait_http http://127.0.0.1:5001/health
@@ -74,6 +83,8 @@ curl -fsS http://127.0.0.1:5010/api/auth/methods |
 backup_stack
 dump=$(find "$DATA/backups" -name database.dump -size +100c -print -quit)
 test -s "$dump"
+tar -tzf "$(dirname -- "$dump")/config.tar.gz" | grep -Fx './shop/paths.tsv'
+tar -tzf "$(dirname -- "$dump")/config.tar.gz" | grep -Fx './cabinet/paths.tsv'
 shop exec -T remnashop-db sh -c 'createdb -U "$POSTGRES_USER" restore_check'
 shop exec -T remnashop-db sh -c 'pg_restore --exit-on-error --no-owner -U "$POSTGRES_USER" -d restore_check' < "$dump"
 shop exec -T remnashop-db sh -c 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d restore_check -c "select count(*) from users"' | grep -Fx 1
