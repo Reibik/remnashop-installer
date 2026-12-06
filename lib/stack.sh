@@ -429,6 +429,23 @@ component_image() {
         cabinet) say ghcr.io/remnashop/remnashop-cabinet ;;
     esac
 }
+component_build_version() {
+    local version
+    local shop_version='^__version__[[:blank:]]*=[[:blank:]]*"([0-9]+\.[0-9]+\.[0-9]+)"$'
+    case $1 in
+        shop)
+            version=$(timeout 3 docker exec remnashop cat /opt/remnashop/app/__version__.py 2>/dev/null) || return
+            [[ $version =~ $shop_version ]] || return 1
+            version=${BASH_REMATCH[1]}
+            ;;
+        cabinet)
+            version=$(timeout 3 docker exec remnashop-cabinet printenv CABINET_BUILD_TAG 2>/dev/null) || return
+            ;;
+        *) return 1 ;;
+    esac
+    version=v${version#v}
+    component_tag "$version" && say "$version"
+}
 component_local() {
     local component=$1 container=remnashop ref digest repository tag arch='-' os='-'
     if [[ $component == cabinet ]]; then container=remnashop-cabinet; fi
@@ -443,6 +460,7 @@ component_local() {
         "$repository"@sha256:*) tag='?' ;;
         *) say '~ - - -'; return ;;
     esac
+    if [[ $tag == '?' ]]; then tag=$(component_build_version "$component") || tag='?'; fi
     if [[ $tag == '?' && $digest =~ ^sha256:[a-f0-9]{64}$ ]]; then
         read -r arch os < <(timeout 3 docker image inspect --format '{{.Architecture}} {{.Os}}' "$digest" 2>/dev/null) || true
     fi

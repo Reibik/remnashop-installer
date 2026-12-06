@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.3-rc.1
+VERSION=0.0.3-rc.2
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
@@ -132,7 +132,9 @@ component_version_text() {
     esac
     if [[ $latest == '!' ]]; then
         say "$installed · сбой проверки"
-    elif component_newer "$installed" "$latest" || { [[ $installed == '?' ]] && component_tag "$latest"; }; then
+    elif [[ $installed == '?' ]]; then
+        if component_tag "$latest"; then say "Неизвестна (релиз $latest)"; else say 'Неизвестна'; fi
+    elif component_newer "$installed" "$latest"; then
         say "$installed → $latest"
     else
         say "$installed"

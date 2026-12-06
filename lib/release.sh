@@ -17,6 +17,7 @@ component_tag() { [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 component_remote() {
     timeout 28 python3 - "$@" <<'PY'
+import hashlib
 import json
 import re
 import sys
@@ -35,10 +36,13 @@ accept = ", ".join((
     "application/vnd.docker.distribution.manifest.v2+json",
 ))
 
-def fetch(url, **headers):
+def fetch(url, manifest=False, **headers):
     headers["User-Agent"] = "remnashop-installer"
     with urlopen(Request(url, headers=headers), timeout=3) as response:
-        return json.load(response)
+        if not manifest:
+            return json.load(response)
+        raw = response.read()
+        return json.loads(raw), "sha256:" + hashlib.sha256(raw).hexdigest()
 
 def stable(release):
     tag = release.get("tag_name", "")
@@ -47,15 +51,17 @@ def stable(release):
     return None
 
 def matches(tag, token):
-    manifest = fetch(f"{registry}/{tag}", Accept=accept, Authorization=f"Bearer {token}")
+    manifest, manifest_id = fetch(f"{registry}/{tag}", manifest=True, Accept=accept, Authorization=f"Bearer {token}")
+    if manifest_id == image_id:
+        return True
     if "manifests" not in manifest:
         return manifest.get("config", {}).get("digest") == image_id
     for candidate in manifest["manifests"]:
         platform = candidate.get("platform", {})
         digest = candidate.get("digest", "")
-        if (platform.get("architecture"), platform.get("os")) != (arch, os):
+        if platform.get("os") != "linux" or (arch != "-" and platform.get("architecture") != arch) or os not in ("-", "linux"):
             continue
-        if re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and matches(digest, token):
+        if digest == image_id or (re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and matches(digest, token)):
             return True
     return False
 
