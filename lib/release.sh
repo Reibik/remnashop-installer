@@ -13,8 +13,89 @@ version_newer() {
     fi
     [[ $(printf '%s\n' "$1" "$2" | sort -V | tail -n 1) == "$1" ]]
 }
+component_tag() { [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+
+component_remote() {
+    timeout 28 python3 - "$@" <<'PY'
+import hashlib
+import json
+import re
+import sys
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+component, installed, image_id, arch, os = sys.argv[1:]
+repo = {"shop": "remnashop", "cabinet": "cabinet"}[component]
+image = {"shop": "remnashop", "cabinet": "remnashop-cabinet"}[component]
+api = f"https://api.github.com/repos/remnashop/{repo}/releases"
+registry = f"https://ghcr.io/v2/remnashop/{image}/manifests"
+accept = ", ".join((
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+))
+
+def fetch(url, manifest=False, **headers):
+    headers["User-Agent"] = "remnashop-installer"
+    with urlopen(Request(url, headers=headers), timeout=3) as response:
+        if not manifest:
+            return json.load(response)
+        raw = response.read()
+        return json.loads(raw), "sha256:" + hashlib.sha256(raw).hexdigest()
+
+def stable(release):
+    tag = release.get("tag_name", "")
+    if not release.get("prerelease") and not release.get("draft") and re.fullmatch(r"v\d+\.\d+\.\d+", tag, re.ASCII):
+        return tag
+    return None
+
+def matches(tag, token):
+    manifest, manifest_id = fetch(f"{registry}/{tag}", manifest=True, Accept=accept, Authorization=f"Bearer {token}")
+    if manifest_id == image_id:
+        return True
+    if "manifests" not in manifest:
+        return manifest.get("config", {}).get("digest") == image_id
+    for candidate in manifest["manifests"]:
+        platform = candidate.get("platform", {})
+        digest = candidate.get("digest", "")
+        if platform.get("os") != "linux" or (arch != "-" and platform.get("architecture") != arch) or os not in ("-", "linux"):
+            continue
+        if digest == image_id or (re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and matches(digest, token)):
+            return True
+    return False
+
+latest = stable(fetch(f"{api}/latest"))
+if not latest:
+    sys.exit(1)
+if installed == "?" and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+    try:
+        token = fetch(f"https://ghcr.io/token?service=ghcr.io&scope=repository:remnashop/{image}:pull")["token"]
+        if matches(latest, token):
+            installed = latest
+        else:
+            for release in fetch(f"{api}?per_page=8"):
+                tag = stable(release)
+                try:
+                    if tag and tag != latest and matches(tag, token):
+                        installed = tag
+                        break
+                except URLError:
+                    continue
+    except (URLError, TimeoutError, ValueError, KeyError):
+        pass
+print(installed, latest)
+PY
+}
+publish_installer_link() (
+    local target=$1 link=$INSTALLER_LINK link_tmp
+    link_tmp=$(mktemp -d "$(dirname -- "$link")/.remnashop-installer.XXXXXX") || return
+    trap 'rm -rf -- "$link_tmp"' EXIT
+    ln -s -- "$target" "$link_tmp/remnashop-installer" || return
+    mv -Tf -- "$link_tmp/remnashop-installer" "$link"
+)
 register_version() (
-    local src=$1 release=$2 target parent link current stage link_tmp
+    local src=$1 release=$2 target parent link current stage
     valid_version "$release" || die 'Недопустимый номер версии.'
     parent="$DATA/releases"
     target="$parent/$release"
@@ -27,8 +108,7 @@ register_version() (
         if [[ $current != "$target/install.sh" ]]; then printf '%s\n' "$current" > "$DATA/previous-installer" || return; fi
     fi
     stage=$(mktemp -d "$parent/.stage.XXXXXX") || return
-    trap 'rm -rf -- "$stage" "${link_tmp:-}"' EXIT
-    link_tmp=$(mktemp -d "$(dirname -- "$link")/.remnashop-installer.XXXXXX") || return
+    trap 'rm -rf -- "$stage"' EXIT
     if [[ ! -d $target ]]; then
         install -m 755 "$src/install.sh" "$stage/install.sh" || return
         cp -R -- "$src/lib" "$src/templates" "$stage/" || return
@@ -38,13 +118,12 @@ register_version() (
     else
         bash "$target/install.sh" --version | grep -Fx "$release" >/dev/null || return
     fi
-    ln -s -- "$target/install.sh" "$link_tmp/remnashop-installer" || return
-    mv -Tf -- "$link_tmp/remnashop-installer" "$link" || return
+    publish_installer_link "$target/install.sh" || return
     say "Команда установлена: $link"
 )
 read_channel() {
     local channel
-    if [[ -r $DATA/channel ]] && read -r channel < "$DATA/channel"; then
+    if [[ -f $DATA/channel && ! -L $DATA/channel && -r $DATA/channel ]] && read -r channel < "$DATA/channel"; then
         case "$channel" in stable|prerelease) printf '%s\n' "$channel";; esac
     fi
 }
@@ -151,8 +230,11 @@ PY
     bash -n "$tmp/source/install.sh" || return
     register_version "$tmp/source" "$version"
 )
-switch_installer() {
-    local channel=$1 action=$2 tag version active previous staged
+switch_installer() (
+    local channel=$1 action=$2 tag version active staged previous_link previous_record=''
+    if [[ -L $DATA/channel || ( -e $DATA/channel && ! -f $DATA/channel ) ]]; then
+        die "Исправьте путь $DATA/channel. Для выбора канала нужен обычный файл."
+    fi
     tag=$(fetch_release_tag "$channel") || return
     version=${tag#v}
     active=$(active_version) || return
@@ -165,16 +247,31 @@ switch_installer() {
     fi
     mkdir -p -- "$DATA" || return
     staged=$(mktemp "$DATA/.channel.XXXXXX") || return
+    trap 'rm -f -- "$staged"' EXIT
     printf '%s\n' "$channel" > "$staged" || return
-    if ! install_release_tag "$tag"; then
-        rm -f -- "$staged"
-        return 1
+    previous_link=$(readlink -- "$INSTALLER_LINK" 2>/dev/null || true)
+    if [[ -f $DATA/previous-installer ]]; then
+        read -r previous_record < "$DATA/previous-installer" || return
     fi
-    mv -f -- "$staged" "$DATA/channel" || return
-    previous=$(read_channel)
-    say "Активный канал: $previous ($tag)."
-    if [[ $action != first ]]; then say 'Закройте меню и запустите remnashop-installer снова.'; fi
-}
+    install_release_tag "$tag" || return
+    if ! mv -fT -- "$staged" "$DATA/channel"; then
+        if [[ $(readlink -- "$INSTALLER_LINK" 2>/dev/null) == "$DATA/releases/$version/install.sh" ]]; then
+            if [[ -n $previous_link ]]; then
+                publish_installer_link "$previous_link" || die 'Не удалось восстановить ссылку на прежний установщик.'
+            else
+                rm -f -- "$INSTALLER_LINK" || die 'Не удалось снять ссылку на новый установщик.'
+            fi
+            if [[ -n $previous_record ]]; then
+                printf '%s\n' "$previous_record" > "$DATA/previous-installer" || return
+            else
+                rm -f -- "$DATA/previous-installer" || return
+            fi
+        fi
+        die 'Не удалось сохранить выбранный канал.'
+    fi
+    say "Активный канал: $channel ($tag)."
+    if [[ $action != first ]]; then say 'Вернитесь в меню. Если использовали --channel, запустите remnashop-installer снова.'; fi
+)
 initialize_channel() (
     local channel
     mkdir -p -- "$DATA" || return

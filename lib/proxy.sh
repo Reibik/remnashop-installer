@@ -5,7 +5,7 @@ render_nginx_http() {
 server {
     listen 80;
     listen [::]:80;
-    server_name $1 $2;
+    server_name $1${2:+ $2};
     location ^~ /.well-known/acme-challenge/ { root /var/www/remnashop-acme; }
     location / { return 301 https://\$host\$request_uri; }
 }
@@ -36,12 +36,16 @@ $tls
         reverse_proxy 127.0.0.1:5000
     }
 }
+CADDY
+        if [[ -n $web ]]; then
+            cat <<CADDY
 $web {
 $tls
     encode gzip
     reverse_proxy 127.0.0.1:5010
 }
 CADDY
+        fi
         return
     fi
     if [[ $proxy != nginx ]]; then return 1; fi
@@ -65,6 +69,9 @@ server {
     location = /api/v1/telegram { proxy_pass http://127.0.0.1:5001; }
     location / { proxy_pass http://127.0.0.1:5000; }
 }
+NGINX
+    if [[ -n $web ]]; then
+        cat <<NGINX
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
@@ -80,13 +87,16 @@ server {
     location / { proxy_pass http://127.0.0.1:5010; }
 }
 NGINX
+    fi
 }
 check_proxy_input() {
     local domain=$1 web=$2
-    valid_domain "$domain" && valid_domain "$web" && [[ $domain != "$web" ]] ||
+    valid_domain "$domain" && { [[ -z $web ]] || { valid_domain "$web" && [[ $domain != "$web" ]]; }; } ||
         die 'Проверьте APP_DOMAIN и CABINET_DOMAIN в .env.'
     getent ahosts "$domain" | awk 'NR==1 {print $1;seen=1} END{exit !seen}' || die "DNS не разрешает $domain."
-    getent ahosts "$web" | awk 'NR==1 {print $1;seen=1} END{exit !seen}' || die "DNS не разрешает $web."
+    if [[ -n $web ]]; then
+        getent ahosts "$web" | awk 'NR==1 {print $1;seen=1} END{exit !seen}' || die "DNS не разрешает $web."
+    fi
 }
 no_web_listener() {
     local listeners
@@ -144,6 +154,8 @@ install_caddy() (
 install_nginx() (
     local domain=$1 web=$2 email=$3
     local config=/etc/nginx/conf.d/remnashop-installer.conf saved candidate
+    local -a certificate_domains=(-d "$domain")
+    if [[ -n $web ]]; then certificate_domains+=(-d "$web"); fi
     if [[ ! -e $DATA/managed-nginx ]]; then
         [[ ! -d /etc/nginx && ! -e $config ]] || die 'Nginx уже настроен. Используйте существующий прокси.'
         no_web_listener
@@ -165,7 +177,7 @@ install_nginx() (
         systemctl reload nginx
     fi
     certbot certonly --webroot -w /var/www/remnashop-acme --non-interactive --agree-tos \
-        --email "$email" --keep-until-expiring --cert-name "$domain" -d "$domain" -d "$web"
+        --email "$email" --keep-until-expiring --cert-name "$domain" "${certificate_domains[@]}"
     render_proxy nginx "$domain" "$web" > "$candidate"
     install -m 644 "$candidate" "$config"
     nginx -t

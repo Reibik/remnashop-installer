@@ -58,4 +58,34 @@ start_services() { return 91; }
 setup_proxy() { return 92; }
 install_stack
 test "$before" = "$(sha256sum "${SHOP_FILES[@]}" "${CABINET_FILES[@]}")"
+
+# Compose uses official override names even when the base has a legacy name.
+touch "$tmp/docker-compose.yml" "$tmp/compose.override.yml" "$tmp/compose.override.yaml"
+mapfile -t files < <(compose_files "$tmp/docker-compose.yml")
+test "${files[1]:-}" = "$tmp/compose.override.yml"
+
+# Only the API container has Compose labels when the shared cabinet is stopped or removed.
+docker() {
+    if [[ $1 == inspect && ${*: -1} == remnashop ]]; then
+        printf 'remnashop	store-prod	%s/custom-shop	%s/custom-shop/shop.yml,%s/custom-shop/overrides.yml\n' "$tmp" "$tmp" "$tmp"
+    elif [[ $1 == compose && ${*: -2} == 'config --services' ]]; then
+        printf '%s\n' remnashop remnashop-cabinet
+    elif [[ $1 == compose ]]; then
+        printf '%s\n' "$*"
+    else
+        return 1
+    fi
+}
+find_installation
+test "$CABINET_DIR" = "$SHOP"
+test "$CABINET_PROJECT" = store-prod
+test "${CABINET_FILES[*]}" = "${SHOP_FILES[*]}"
+
+# A managed overlay can exist before a restarted container records it in Docker labels.
+override="$SHOP/.remnashop-installer-shop-images.yml"
+printf '%s\nservices: {}\n' "$MANAGED_IMAGE_HEADER" > "$override"
+mkdir "$tmp/backup"
+backup_config "$tmp/backup"
+tar -xOf "$tmp/backup/config.tar.gz" ./shop/paths.tsv | grep -F "$override"
+tar -xOf "$tmp/backup/config.tar.gz" ./cabinet/paths.tsv | grep -F "$override"
 printf 'Discovery tests passed.\n'

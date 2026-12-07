@@ -16,6 +16,19 @@ test "$(read_channel)" = ''
 version_newer 0.0.2-rc.12 0.0.2-rc.2
 if version_newer 0.0.2-rc.2 0.0.2-rc.12; then exit 1; fi
 
+# An invalid state path must not activate a release or swallow the channel file.
+(
+    DATA="$tmp/bad-state"
+    mkdir -p "$DATA/channel"
+    fetch_release_tag() { say v0.0.2; }
+    active_version() { say 0.0.1; }
+    install_release_tag() { touch "$DATA/activated"; }
+    test -z "$(read_channel 2>&1)"
+    if (switch_installer stable first); then exit 1; fi
+    test ! -e "$DATA/activated"
+    test -z "$(ls -A "$DATA/channel")"
+)
+
 fixture() {
     cat <<'JSON'
 [
@@ -51,7 +64,10 @@ sed 's/^VERSION=.*/VERSION=0.0.2-rc.3/' "$root/install.sh" > "$tmp/preview-sourc
 cp -R -- "$root/lib" "$root/templates" "$tmp/preview-source/"
 tar -C "$tmp/preview-source" -czf "$tmp/package.tar.gz" install.sh lib templates
 sha256sum "$tmp/package.tar.gz" > "$tmp/package.sha256"
-tar -C "$root" -czf "$tmp/stable.tar.gz" install.sh lib templates
+mkdir "$tmp/stable-source"
+sed 's/^VERSION=.*/VERSION=0.0.2/' "$root/install.sh" > "$tmp/stable-source/install.sh"
+cp -R -- "$root/lib" "$root/templates" "$tmp/stable-source/"
+tar -C "$tmp/stable-source" -czf "$tmp/stable.tar.gz" install.sh lib templates
 sha256sum "$tmp/stable.tar.gz" > "$tmp/stable.sha256"
 
 switch_installer prerelease first
@@ -59,8 +75,20 @@ test "$(read_channel)" = prerelease
 test "$(bash "$INSTALLER_LINK" --version)" = 0.0.2-rc.3
 printf 'y\n' | switch_installer stable switch
 test "$(read_channel)" = stable
-test "$(bash "$INSTALLER_LINK" --version)" = "$VERSION"
+test "$(bash "$INSTALLER_LINK" --version)" = 0.0.2
 active_path=$(readlink "$INSTALLER_LINK")
+previous_record=$(cat "$DATA/previous-installer")
+(
+    mv() {
+        if [[ ${*: -1} == "$DATA/channel" ]]; then return 42; fi
+        command mv "$@"
+    }
+    if switch_installer prerelease first; then exit 1; fi
+)
+test "$(readlink "$INSTALLER_LINK")" = "$active_path"
+test "$(read_channel)" = stable
+test "$(cat "$DATA/previous-installer")" = "$previous_record"
+
 printf '%064d\n' 0 > "$tmp/package.sha256"
 if (switch_installer prerelease first); then exit 1; fi
 test "$(readlink "$INSTALLER_LINK")" = "$active_path"

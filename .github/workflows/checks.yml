@@ -16,6 +16,7 @@ jobs:
           bash tests/discovery.sh
           bash tests/channels.sh
           bash tests/tui.sh
+          bash tests/component-updates.sh
           python3 tests/tui-pty.py
   docker-integration:
     runs-on: ubuntu-24.04

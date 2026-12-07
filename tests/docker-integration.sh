@@ -89,6 +89,35 @@ shop exec -T remnashop-db sh -c 'createdb -U "$POSTGRES_USER" restore_check'
 shop exec -T remnashop-db sh -c 'pg_restore --exit-on-error --no-owner -U "$POSTGRES_USER" -d restore_check' < "$dump"
 shop exec -T remnashop-db sh -c 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d restore_check -c "select count(*) from users"' | grep -Fx 1
 
+# Use the mutable tags shipped in the official Compose files.
+shop_base="$SHOP/docker-compose.yml"
+docker image tag ghcr.io/remnashop/remnashop:v1.1.0 ghcr.io/remnashop/remnashop:latest
+sed -i 's|remnashop:v1.1.0$|remnashop:latest|' "$shop_base"
+shop up -d --no-deps --pull never --wait --wait-timeout 120 remnashop
+read -r shop_version _ < <(component_local shop)
+test "$shop_version" = v1.1.0
+
+cabinet_base="$SHOP/cabinet/docker-compose.yml"
+docker image tag ghcr.io/remnashop/remnashop-cabinet:v1.1.0 ghcr.io/remnashop/remnashop-cabinet:latest
+sed -i 's|remnashop-cabinet:v1.1.0|remnashop-cabinet:latest|' "$cabinet_base"
+cabinet up -d --no-deps --pull never remnashop-cabinet
+read -r cabinet_version _ < <(component_local cabinet)
+test "$cabinet_version" = v1.1.0
+shop_id=$(shop ps -q remnashop)
+database_id=$(shop ps -q remnashop-db)
+before=$(sha256sum "$SHOP/.env" "$SHOP/docker-compose.yml" "$SHOP/cabinet/.env" "$cabinet_base")
+component_remote() { if [[ $1 == shop ]]; then printf '%s v1.1.0\n' "$2"; else printf '%s v1.1.1\n' "$2"; fi; }
+update_components < <(printf '2\ny\n')
+test "$(docker inspect --type container --format '{{.Config.Image}}' remnashop-cabinet)" = ghcr.io/remnashop/remnashop-cabinet:v1.1.1
+test "$(component_build_version cabinet)" = v1.1.1
+test "$shop_id" = "$(shop ps -q remnashop)"
+test "$database_id" = "$(shop ps -q remnashop-db)"
+test "$before" = "$(sha256sum "$SHOP/.env" "$SHOP/docker-compose.yml" "$SHOP/cabinet/.env" "$cabinet_base")"
+find_installation
+cabinet config --images | grep -Fx 'ghcr.io/remnashop/remnashop-cabinet:v1.1.1'
+curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:5010/api/auth/methods |
+    python3 -c 'import json,sys; assert "telegram_webapp" in json.load(sys.stdin)'
+
 routes() {
     local code
     local -a shop_https=(curl -kfsS --noproxy '*' --resolve shop.example.com:443:127.0.0.1)
