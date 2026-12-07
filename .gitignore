@@ -1,3 +1,5 @@
 .env
 *.tar.gz
 *.sha256
+/site/node_modules/
+/site/dist/

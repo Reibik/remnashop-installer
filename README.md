@@ -5,6 +5,8 @@
 ![Runtime](https://img.shields.io/badge/runtime-Docker%20Compose-2496ED)
 [![Installer checks](https://github.com/Reibik/remnashop-installer/actions/workflows/checks.yml/badge.svg)](https://github.com/Reibik/remnashop-installer/actions/workflows/checks.yml)
 
+[Сайт установщика](https://reibik.github.io/remnashop-installer/) · [Документация](https://reibik.github.io/remnashop-installer/docs/overview/introduction/)
+
 Установщик разворачивает Remnashop с Telegram-ботом и веб-кабинетом, подключает магазин к действующей Remnawave и помогает настроить HTTPS. Стабильная версия установщика — **0.0.2**, версии образов для новой установки — **1.1.0**.
 
 ![Меню Remnashop Installer с панелью версий](docs/menu-preview.png)

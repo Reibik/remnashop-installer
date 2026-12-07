@@ -1,0 +1,34 @@
+import { readFile, readdir, stat } from "node:fs/promises";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const dist = new URL("./dist/", import.meta.url);
+const paths = (await readdir(dist, { recursive: true })).filter((path) => path.endsWith("index.html"));
+const publicRoot = new URL("https://reibik.github.io/remnashop-installer/");
+
+test("the published home and introduction paths exist", async () => {
+  for (const route of ["", "docs/overview/introduction/", "docs/getting-started/", "docs/maintenance/", "docs/changelog/"]) {
+    const html = await readFile(new URL(`${route}index.html`, dist), "utf8");
+    assert.match(html, /<html lang="ru">/);
+    assert.match(html, /<h1(?: |>)/);
+    if (route) assert.match(html, /aria-current="page"/);
+  }
+});
+
+for (const path of paths) {
+  const route = path.replaceAll("\\", "/").replace(/index\.html$/, "");
+  test(`links and anchors on /${route}`, async () => {
+    const html = await readFile(new URL(`${route}index.html`, dist), "utf8");
+    const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+    assert.equal(new Set(ids).size, ids.length, "Duplicate IDs");
+    for (const [, href] of html.matchAll(/\b(?:src|href)="([^"]+)"/g)) {
+      const target = new URL(href, new URL(route, publicRoot));
+      if (target.origin !== publicRoot.origin) continue;
+      assert.ok(target.href.startsWith(publicRoot.href), `Link leaves project path: ${href}`);
+      const relative = target.pathname.slice(publicRoot.pathname.length);
+      const file = relative === "" || relative.endsWith("/") ? `${relative}index.html` : relative;
+      assert.ok((await stat(new URL(file, dist))).isFile(), href);
+      if (href.startsWith("#")) assert.ok(ids.includes(decodeURIComponent(target.hash.slice(1))), href);
+    }
+  });
+}
