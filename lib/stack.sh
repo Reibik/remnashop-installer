@@ -19,10 +19,10 @@ compose_file() {
     return 1
 }
 compose_files() {
-    local file=$1 stem alt
+    local file=$1 directory alt
     printf '%s\n' "$file"
-    stem=${file%.*}
-    for alt in "$stem.override.yaml" "$stem.override.yml"; do
+    directory=${file%/*}
+    for alt in "$directory"/{compose.override.yml,compose.override.yaml,docker-compose.override.yml,docker-compose.override.yaml}; do
         if [[ -f $alt ]]; then
             printf '%s\n' "$alt"
             break
@@ -45,7 +45,7 @@ compose_labels() {
     ((${#FOUND_FILES[@]} > 0))
 }
 find_installation() {
-    local file
+    local file services
     SHOP=$SHOP_HOME
     SHOP_PROJECT=''
     SHOP_FILES=()
@@ -65,6 +65,12 @@ find_installation() {
         CABINET_FILES=("${FOUND_FILES[@]}")
     elif file=$(compose_file "$CABINET_DIR" remnashop-cabinet); then
         mapfile -t CABINET_FILES < <(compose_files "$file")
+    elif (("${#SHOP_FILES[@]}")) &&
+         services=$(shop --profile '*' config --services 2>/dev/null) &&
+         grep -Fxq -- remnashop-cabinet <<< "$services"; then
+        CABINET_DIR=$SHOP
+        CABINET_PROJECT=$SHOP_PROJECT
+        CABINET_FILES=("${SHOP_FILES[@]}")
     elif file=$(compose_file "$SHOP" remnashop-cabinet); then
         CABINET_DIR=$SHOP
         mapfile -t CABINET_FILES < <(compose_files "$file")
@@ -77,31 +83,33 @@ show_installation() {
     if shop_exists; then say "Remnashop найден: $SHOP."; else say 'Remnashop не обнаружен.'; fi
     if cabinet_exists; then say "Кабинет найден: $(cabinet_dir)."; else say 'Кабинет не обнаружен.'; fi
 }
-compose_project() {
-    local directory=$1 project=$2 component=$3 path override name
-    shift 3
-    local -a flags=(--project-directory "$directory")
+append_managed_compose_files() {
+    local directory=$1 component=$2 name override known
+    local -n paths_to_extend=$3
     local -a components=("$component")
-    local -A included=()
     if [[ $SHOP == "$CABINET_DIR" && $SHOP_PROJECT == "$CABINET_PROJECT" &&
         ${SHOP_FILES[0]:-} == "${CABINET_FILES[0]:-}" ]]; then
         components=(shop cabinet)
     fi
-    if [[ -n $project ]]; then flags+=(--project-name "$project"); fi
-    while [[ $1 != -- ]]; do
-        path=$1
-        flags+=(-f "$path")
-        included["$path"]=1
-        shift
-    done
-    shift
     for name in "${components[@]}"; do
         override="$directory/.remnashop-installer-$name-images.yml"
-        if [[ ! ${included[$override]+yes} && -f $override ]] &&
-            grep -Fxq -- "$MANAGED_IMAGE_HEADER" "$override"; then
-            flags+=(-f "$override")
+        for known in "${paths_to_extend[@]}"; do
+            if [[ $known == "$override" ]]; then continue 2; fi
+        done
+        if [[ -f $override && ! -L $override ]] && grep -Fxq -- "$MANAGED_IMAGE_HEADER" "$override"; then
+            paths_to_extend+=("$override")
         fi
     done
+}
+compose_project() {
+    local directory=$1 project=$2 component=$3 path
+    shift 3
+    local -a flags=(--project-directory "$directory") files=()
+    if [[ -n $project ]]; then flags+=(--project-name "$project"); fi
+    while [[ $1 != -- ]]; do files+=("$1"); shift; done
+    shift
+    append_managed_compose_files "$directory" "$component" files
+    for path in "${files[@]}"; do flags+=(-f "$path"); done
     if [[ -n ${COMPOSE_EXTRA_IMAGE_FILE:-} ]]; then flags+=(-f "$COMPOSE_EXTRA_IMAGE_FILE"); fi
     docker compose "${flags[@]}" "$@"
 }
@@ -660,6 +668,7 @@ backup_config() {
         file=$(compose_file "$SHOP" remnashop)
         mapfile -t shop_files < <(compose_files "$file")
     fi
+    append_managed_compose_files "$SHOP" shop shop_files
     mkdir -- "$out/config"
     snapshot_project "$out/config/shop" "$SHOP" "${shop_files[@]}"
     if cabinet_exists; then
@@ -668,6 +677,7 @@ backup_config() {
             file=$(compose_file "$directory" remnashop-cabinet)
             mapfile -t cabinet_files < <(compose_files "$file")
         fi
+        append_managed_compose_files "$directory" cabinet cabinet_files
         snapshot_project "$out/config/cabinet" "$directory" "${cabinet_files[@]}"
     fi
     tar -C "$out/config" -czf "$out/config.tar.gz" .

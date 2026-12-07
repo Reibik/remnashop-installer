@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.3-rc.2
+VERSION=0.0.3-rc.3
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
@@ -316,9 +316,17 @@ tui_channel_menu() {
     tui_dispatch 9 "$rows" "$cols" "$(active_version)" "$(read_channel)" \
         "$(local_version_text shop)" "$(local_version_text cabinet)" 'Управление каналом'
 }
+exec_active_installer() {
+    local active
+    active=$(readlink -f "$INSTALLER_LINK" 2>/dev/null || true)
+    if [[ $active == "$DATA/releases/"*/install.sh && -x $active && $active != "$ENTRY" ]]; then
+        tui_end
+        exec bash "$active"
+    fi
+}
 tui_run() {
     local channel='' version key read_status cols=80 rows=24 next_channel
-    local tag='' rendered active state shop_installed='-' shop_latest='-' cabinet_installed='-' cabinet_latest='-'
+    local tag='' rendered state shop_installed='-' shop_latest='-' cabinet_installed='-' cabinet_latest='-'
     local SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
     tui_begin
     UI_CACHE=$(mktemp -d)
@@ -363,11 +371,7 @@ tui_run() {
                         tui_dispatch "${key,,}" "$rows" "$cols" "$version" "$channel" "$SHOP_DISPLAY" "$CABINET_DISPLAY" \
                             "$(dashboard_notice "$channel" "$version" "$tag")"
                         UI_NEXT_COMPONENT_CHECK=0
-                        active=$(readlink -f "$INSTALLER_LINK" 2>/dev/null || true)
-                        if [[ $active == "$DATA/releases/"*/install.sh && -x $active && $active != "$ENTRY" ]]; then
-                            tui_end
-                            exec bash "$active"
-                        fi
+                        exec_active_installer
                         break
                         ;;
                 esac
@@ -379,7 +383,7 @@ tui_run() {
     done
 }
 entrypoint() {
-    local option active rows cols
+    local option rows cols
     local shop_installed shop_latest cabinet_installed cabinet_latest SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
     case ${1:-} in
         --version) say "$VERSION"; return ;;
@@ -410,11 +414,7 @@ entrypoint() {
             return 1
         fi
     fi
-    active=$(readlink -f "$INSTALLER_LINK" 2>/dev/null || true)
-    if [[ $active == "$DATA/releases/"*/install.sh && -x $active && $active != "$ENTRY" ]]; then
-        tui_end
-        exec bash "$active"
-    fi
+    exec_active_installer
     if tui_supported; then tui_run; return; fi
     while true; do
         read -r shop_installed shop_latest < <(component_status shop)
@@ -431,6 +431,7 @@ entrypoint() {
             say 'Введите 0–9 или U.'
         fi
         read -rp 'Enter — вернуться в меню ' _ || return 0
+        exec_active_installer
     done
 }
 run_action() {

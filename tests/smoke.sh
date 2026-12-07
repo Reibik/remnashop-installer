@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-bash "$repo/install.sh" --version | grep -Fx '0.0.3-rc.2'
+bash "$repo/install.sh" --version | grep -Fx '0.0.3-rc.3'
 bash "$repo/install.sh" --preview | grep -F '9. Проверить и обновить установщик'
 
 source "$repo/install.sh"
@@ -27,6 +27,14 @@ for proxy in caddy nginx; do
     grep -F '127.0.0.1:5000' "$tmp/$proxy"
     grep -F '127.0.0.1:5010' "$tmp/$proxy"
     grep -F 'web.example.com' "$tmp/$proxy"
+done
+
+getent() { test "$2" = shop.example.com && printf '192.0.2.1 STREAM\n'; }
+check_proxy_input shop.example.com ''
+for proxy in caddy nginx; do
+    render_proxy "$proxy" shop.example.com '' ops@example.com > "$tmp/$proxy.shop-only"
+    grep -F '127.0.0.1:5000' "$tmp/$proxy.shop-only"
+    if grep -Eq '127\.0\.0\.1:5010|^server_name[[:space:]]*;' "$tmp/$proxy.shop-only"; then exit 1; fi
 done
 
 version_newer 0.1.0 0.0.9

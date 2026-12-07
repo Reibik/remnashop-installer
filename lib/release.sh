@@ -87,8 +87,15 @@ if installed == "?" and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
 print(installed, latest)
 PY
 }
+publish_installer_link() (
+    local target=$1 link=$INSTALLER_LINK link_tmp
+    link_tmp=$(mktemp -d "$(dirname -- "$link")/.remnashop-installer.XXXXXX") || return
+    trap 'rm -rf -- "$link_tmp"' EXIT
+    ln -s -- "$target" "$link_tmp/remnashop-installer" || return
+    mv -Tf -- "$link_tmp/remnashop-installer" "$link"
+)
 register_version() (
-    local src=$1 release=$2 target parent link current stage link_tmp
+    local src=$1 release=$2 target parent link current stage
     valid_version "$release" || die 'Недопустимый номер версии.'
     parent="$DATA/releases"
     target="$parent/$release"
@@ -101,8 +108,7 @@ register_version() (
         if [[ $current != "$target/install.sh" ]]; then printf '%s\n' "$current" > "$DATA/previous-installer" || return; fi
     fi
     stage=$(mktemp -d "$parent/.stage.XXXXXX") || return
-    trap 'rm -rf -- "$stage" "${link_tmp:-}"' EXIT
-    link_tmp=$(mktemp -d "$(dirname -- "$link")/.remnashop-installer.XXXXXX") || return
+    trap 'rm -rf -- "$stage"' EXIT
     if [[ ! -d $target ]]; then
         install -m 755 "$src/install.sh" "$stage/install.sh" || return
         cp -R -- "$src/lib" "$src/templates" "$stage/" || return
@@ -112,13 +118,12 @@ register_version() (
     else
         bash "$target/install.sh" --version | grep -Fx "$release" >/dev/null || return
     fi
-    ln -s -- "$target/install.sh" "$link_tmp/remnashop-installer" || return
-    mv -Tf -- "$link_tmp/remnashop-installer" "$link" || return
+    publish_installer_link "$target/install.sh" || return
     say "Команда установлена: $link"
 )
 read_channel() {
     local channel
-    if [[ -r $DATA/channel ]] && read -r channel < "$DATA/channel"; then
+    if [[ -f $DATA/channel && ! -L $DATA/channel && -r $DATA/channel ]] && read -r channel < "$DATA/channel"; then
         case "$channel" in stable|prerelease) printf '%s\n' "$channel";; esac
     fi
 }
@@ -225,8 +230,11 @@ PY
     bash -n "$tmp/source/install.sh" || return
     register_version "$tmp/source" "$version"
 )
-switch_installer() {
-    local channel=$1 action=$2 tag version active previous staged
+switch_installer() (
+    local channel=$1 action=$2 tag version active staged previous_link previous_record=''
+    if [[ -L $DATA/channel || ( -e $DATA/channel && ! -f $DATA/channel ) ]]; then
+        die "Исправьте путь $DATA/channel. Для выбора канала нужен обычный файл."
+    fi
     tag=$(fetch_release_tag "$channel") || return
     version=${tag#v}
     active=$(active_version) || return
@@ -239,16 +247,31 @@ switch_installer() {
     fi
     mkdir -p -- "$DATA" || return
     staged=$(mktemp "$DATA/.channel.XXXXXX") || return
+    trap 'rm -f -- "$staged"' EXIT
     printf '%s\n' "$channel" > "$staged" || return
-    if ! install_release_tag "$tag"; then
-        rm -f -- "$staged"
-        return 1
+    previous_link=$(readlink -- "$INSTALLER_LINK" 2>/dev/null || true)
+    if [[ -f $DATA/previous-installer ]]; then
+        read -r previous_record < "$DATA/previous-installer" || return
     fi
-    mv -f -- "$staged" "$DATA/channel" || return
-    previous=$(read_channel)
-    say "Активный канал: $previous ($tag)."
-    if [[ $action != first ]]; then say 'Закройте меню и запустите remnashop-installer снова.'; fi
-}
+    install_release_tag "$tag" || return
+    if ! mv -fT -- "$staged" "$DATA/channel"; then
+        if [[ $(readlink -- "$INSTALLER_LINK" 2>/dev/null) == "$DATA/releases/$version/install.sh" ]]; then
+            if [[ -n $previous_link ]]; then
+                publish_installer_link "$previous_link" || die 'Не удалось восстановить ссылку на прежний установщик.'
+            else
+                rm -f -- "$INSTALLER_LINK" || die 'Не удалось снять ссылку на новый установщик.'
+            fi
+            if [[ -n $previous_record ]]; then
+                printf '%s\n' "$previous_record" > "$DATA/previous-installer" || return
+            else
+                rm -f -- "$DATA/previous-installer" || return
+            fi
+        fi
+        die 'Не удалось сохранить выбранный канал.'
+    fi
+    say "Активный канал: $channel ($tag)."
+    if [[ $action != first ]]; then say 'Вернитесь в меню. Если использовали --channel, запустите remnashop-installer снова.'; fi
+)
 initialize_channel() (
     local channel
     mkdir -p -- "$DATA" || return
