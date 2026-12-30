@@ -18,6 +18,7 @@ const releases = process.env.GITHUB_ACTIONS === "true"
 const docs = [
   { slug: "overview/introduction", title: "Введение", description: "Что умеет Remnashop Installer и с чего начать." },
   { slug: "getting-started", title: "Установка", description: "Подготовка сервера, подключение Remnawave и настройка HTTPS." },
+  { slug: "subscription-page", title: "Страница подписки", description: "Установка на отдельном домене, обновление и возврат предыдущей версии." },
   { slug: "maintenance", title: "Обслуживание", description: "Диагностика, резервные копии и обновления." },
   { slug: "changelog", title: "История изменений", description: "Что изменилось в выпусках установщика." },
 ];
@@ -94,7 +95,7 @@ function landing() {
     <div class="hero-copy">
       <p class="label">Установщик для Ubuntu 24.04 LTS</p>
       <h1>Remnashop<br><em>Installer</em></h1>
-      <p class="hero-description">Разверните Telegram-бота и веб-кабинет, подключите Remnawave и настройте HTTPS из одного терминального меню.</p>
+      <p class="hero-description">Установите Telegram-бота, веб-кабинет и страницу подписки. Подключите Remnawave и управляйте обновлениями из одного меню.</p>
       <div class="actions"><a class="button primary" href="docs/getting-started/">Установить</a><a class="button secondary" href="docs/overview/introduction/">Документация</a></div>
     </div>
     <figure class="terminal">
@@ -109,7 +110,7 @@ function landing() {
     <div class="feature-list">
       <article><h3>Разверните магазин</h3><p>Установите Remnashop и кабинет или найдите уже работающие проекты Docker Compose.</p></article>
       <article><h3>Подключите панель и HTTPS</h3><p>Свяжите магазин с Remnawave. Выберите Caddy, Nginx с Certbot или свой прокси.</p></article>
-      <article><h3>Управляйте из терминала</h3><p>Проверяйте сервисы и вебхуки, смотрите логи и создавайте резервные копии.</p></article>
+      <article><h3>Управляйте из терминала</h3><p>Проверяйте версии и обновляйте <a href="docs/subscription-page/">страницу подписки</a> отдельно от магазина.</p></article>
     </div>
   </section>
   <section class="quickstart"><div class="frame quick-grid"><div><h2>Быстрый старт</h2><p>Запустите команды на сервере Ubuntu. При первом запуске выберите Release или Pre-release.</p><a class="text-link" href="docs/getting-started/">Требования и установка</a></div>
@@ -130,16 +131,17 @@ const overview = `Установщик разворачивает Remnashop с T
 
 ## Каналы установки
 
-**Release** предназначен для стабильной установки. **Pre-release** даёт доступ к предварительным версиям из ветки \`dev\`. Канал можно сменить в пункте **9**. Начиная с версии 0.0.3, пункт **U** проверяет и устанавливает совместимые обновления Remnashop и кабинета.
+**Release** предназначен для стабильной установки. **Pre-release** даёт доступ к предварительным версиям из ветки \`dev\`. Канал можно сменить в пункте **9**. В версии **0.0.4** клавиша **S** открывает управление страницей подписки. В пункте **U** можно обновить магазин, кабинет или страницу по отдельности.
 
 ## С чего начать
 
-Подготовьте сервер Ubuntu, доступ sudo, работающую панель Remnawave и два домена. Откройте раздел «Установка» в меню документации, чтобы подключить панель и настроить HTTPS.`;
+Подготовьте сервер Ubuntu, доступ sudo, работающую панель Remnawave и домены для магазина и кабинета. Для страницы подписки выделите ещё один домен. Откройте раздел «Установка» в меню документации, чтобы подключить панель и настроить HTTPS.`;
 
 const docContent = [
   overview,
   readmeSection("Быстрый старт"),
-  `## Операции в меню\n\n${readmeSection("Обслуживание")}\n\n## Проверки и область поддержки\n\n${readmeSection("Проверки и область поддержки")}`,
+  readmeSection("Страница подписки"),
+  `## Как обновить установщик\n\n${readmeSection("Как обновить установщик")}\n\n## Операции в меню\n\n${readmeSection("Обслуживание")}\n\n## Проверки и область поддержки\n\n${readmeSection("Проверки и область поддержки")}`,
   changelog.replace(/^# [^\r\n]+\r?\n/, ""),
 ];
 
@@ -151,7 +153,7 @@ function docPage(current, index, base) {
     <aside class="doc-sidebar"><nav aria-label="Разделы документации"><p class="sidebar-title">Документация</p>${links}</nav></aside>
     <article class="article">
       <header class="article-header"><h1>${current.title}</h1><p>${current.description}</p></header>
-      ${index === 3 ? `<div class="docs-releases">${releaseLink("stable", "Release")}${releaseLink("preview", "Pre-release")}</div>` : ""}
+      ${current.slug === "changelog" ? `<div class="docs-releases">${releaseLink("stable", "Release")}${releaseLink("preview", "Pre-release")}</div>` : ""}
       ${body}
       ${index === 0 ? '<figure class="doc-preview"><img src="' + base + 'assets/menu-preview.png" alt="Главное меню установщика"></figure>' : ""}
       ${next ? `<a class="next-page" href="${base}docs/${next.slug}/"><span>Следующий раздел</span><strong>${next.title}</strong></a>` : ""}
@@ -168,7 +170,7 @@ async function page(path, html) {
 
 await page("", shell({
   title: "Remnashop Installer",
-  description: "Установка Remnashop, веб-кабинета и HTTPS на Ubuntu.",
+  description: "Установка и обновление Remnashop, веб-кабинета и страницы подписки на Ubuntu.",
   base: "./",
   page: landing(),
 }));
@@ -186,6 +188,7 @@ await page("docs", '<!doctype html><html lang="ru"><meta charset="utf-8"><meta h
 await mkdir(join(dist, "assets"), { recursive: true });
 await Promise.all([
   ...["site.css", "site.mjs", "releases.mjs", "icon.svg"].map((file) => copyFile(join(source, file), join(dist, "assets", file))),
+  copyFile(join(root, "docs/action-preview.png"), join(dist, "assets/action-preview.png")),
   copyFile(join(root, "docs/menu-preview.png"), join(dist, "assets/menu-preview.png")),
 ]);
 console.log("Site built in site/dist");

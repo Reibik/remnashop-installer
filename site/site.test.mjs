@@ -7,7 +7,7 @@ const paths = (await readdir(dist, { recursive: true })).filter((path) => path.e
 const publicRoot = new URL("https://reibik.github.io/remnashop-installer/");
 
 test("the published home and introduction paths exist", async () => {
-  for (const route of ["", "docs/overview/introduction/", "docs/getting-started/", "docs/maintenance/", "docs/changelog/"]) {
+  for (const route of ["", "docs/overview/introduction/", "docs/getting-started/", "docs/subscription-page/", "docs/maintenance/", "docs/changelog/"]) {
     const html = await readFile(new URL(`${route}index.html`, dist), "utf8");
     assert.match(html, /<html lang="ru">/);
     assert.match(html, /<h1(?: |>)/);
@@ -32,3 +32,19 @@ for (const path of paths) {
     }
   });
 }
+
+test("stable install command and upgrade instructions match install.sh", async () => {
+  const script = await readFile(new URL("../install.sh", import.meta.url), "utf8");
+  const version = script.match(/^VERSION=([\d.]+)$/m)?.[1];
+  assert.ok(version);
+  const start = await readFile(new URL("docs/getting-started/index.html", dist), "utf8");
+  assert.ok(start.includes(`release=v${version}`));
+  const maintenance = await readFile(new URL("docs/maintenance/index.html", dist), "utf8");
+  for (const text of ["9 → 1", "9 → 2", version]) assert.ok(maintenance.includes(text));
+  const page = await readFile(new URL("docs/subscription-page/index.html", dist), "utf8");
+  for (const text of ["U → 3", "S → 2", "APP_ORIGINS", "action-preview.png"]) assert.ok(page.includes(text));
+  assert.doesNotMatch(page, /data-release=/);
+  const log = await readFile(new URL("docs/changelog/index.html", dist), "utf8");
+  assert.match(log, /data-release="stable"/);
+  assert.ok(log.includes(`v${version}`));
+});
