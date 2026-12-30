@@ -25,8 +25,8 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 component, installed, image_id, arch, os = sys.argv[1:]
-repo = {"shop": "remnashop", "cabinet": "cabinet"}[component]
-image = {"shop": "remnashop", "cabinet": "remnashop-cabinet"}[component]
+repo = {"shop": "remnashop", "cabinet": "cabinet", "page": "subscription-page"}[component]
+image = {"shop": "remnashop", "cabinet": "remnashop-cabinet", "page": "subscription-page"}[component]
 api = f"https://api.github.com/repos/remnashop/{repo}/releases"
 registry = f"https://ghcr.io/v2/remnashop/{image}/manifests"
 accept = ", ".join((
@@ -50,7 +50,9 @@ def stable(release):
         return tag
     return None
 
-def matches(tag, token):
+def matches(tag, token, depth=0):
+    if depth > 2:
+        return False
     manifest, manifest_id = fetch(f"{registry}/{tag}", manifest=True, Accept=accept, Authorization=f"Bearer {token}")
     if manifest_id == image_id:
         return True
@@ -61,7 +63,7 @@ def matches(tag, token):
         digest = candidate.get("digest", "")
         if platform.get("os") != "linux" or (arch != "-" and platform.get("architecture") != arch) or os not in ("-", "linux"):
             continue
-        if digest == image_id or (re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and matches(digest, token)):
+        if digest == image_id or (re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and matches(digest, token, depth+1)):
             return True
     return False
 
@@ -74,7 +76,7 @@ if installed == "?" and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
         if matches(latest, token):
             installed = latest
         else:
-            for release in fetch(f"{api}?per_page=8"):
+            for release in fetch(f"{api}?per_page=20"):
                 tag = stable(release)
                 try:
                     if tag and tag != latest and matches(tag, token):

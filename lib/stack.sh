@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+PAGE_SERVICE=remnawave-subscription-page
+PAGE_REPO=ghcr.io/remnashop/subscription-page
+PAGE_HOME=/opt/remnawave/subscription
+
 APP_IMAGE=ghcr.io/remnashop/remnashop:v1.1.0
 SHOP_PROJECT=''
 CABINET_PROJECT=''
@@ -82,6 +86,7 @@ cabinet_exists() { ((${#CABINET_FILES[@]})) || compose_file "$(cabinet_dir)" rem
 show_installation() {
     if shop_exists; then say "Remnashop найден: $SHOP."; else say 'Remnashop не обнаружен.'; fi
     if cabinet_exists; then say "Кабинет найден: $(cabinet_dir)."; else say 'Кабинет не обнаружен.'; fi
+    if page_find; then say "Страница подписки найдена: $PAGE_DIR."; else say 'Compose страницы подписки не обнаружен.'; fi
 }
 append_managed_compose_files() {
     local directory=$1 component=$2 name override known
@@ -435,6 +440,7 @@ component_image() {
     case $1 in
         shop) say ghcr.io/remnashop/remnashop ;;
         cabinet) say ghcr.io/remnashop/remnashop-cabinet ;;
+        page) say "$PAGE_REPO" ;;
     esac
 }
 component_build_version() {
@@ -457,10 +463,12 @@ component_build_version() {
 component_local() {
     local component=$1 container=remnashop ref digest repository tag arch='-' os='-'
     if [[ $component == cabinet ]]; then container=remnashop-cabinet; fi
+    if [[ $component == page ]]; then container=$PAGE_SERVICE; fi
     if ! read -r ref digest < <(timeout 3 docker inspect --type container --format '{{.Config.Image}} {{.Image}}' "$container" 2>/dev/null); then
         say '- - - -'
         return
     fi
+    if [[ $component == page ]] && ! page_frontend_visible; then say '~ - - -'; return; fi
     repository=$(component_image "$component")
     case $ref in
         "$repository") tag='?' ;;
@@ -468,6 +476,7 @@ component_local() {
         "$repository"@sha256:*) tag='?' ;;
         *) say '~ - - -'; return ;;
     esac
+    if [[ $component == page && $tag == '?' ]]; then tag=$(page_cached_version "$digest") || tag='?'; fi
     if [[ $tag == '?' ]]; then tag=$(component_build_version "$component") || tag='?'; fi
     if [[ $tag == '?' && $digest =~ ^sha256:[a-f0-9]{64}$ ]]; then
         read -r arch os < <(timeout 3 docker image inspect --format '{{.Architecture}} {{.Os}}' "$digest" 2>/dev/null) || true
@@ -475,11 +484,22 @@ component_local() {
     printf '%s %s %s %s\n' "$tag" "${digest:--}" "${arch:--}" "${os:--}"
 }
 component_status() {
-    local tag digest arch os
+    local tag digest arch os result installed latest
     read -r tag digest arch os < <(component_local "$1")
     case $tag in
         -|'~') printf '%s -\n' "$tag" ;;
-        *) component_remote "$1" "$tag" "$digest" "$arch" "$os" || printf '%s !\n' "$tag" ;;
+        *)
+            if result=$(component_remote "$1" "$tag" "$digest" "$arch" "$os") &&
+               read -r installed latest <<< "$result" && component_tag "$latest" &&
+               { component_tag "$installed" || [[ $installed == '?' ]]; }; then
+                if [[ $1 == page && $tag == '?' ]] && component_tag "$installed"; then
+                    page_cache_version "$digest" "$installed" || true
+                fi
+                printf '%s %s\n' "$installed" "$latest"
+            else
+                printf '%s !\n' "$tag"
+            fi ;;
+
     esac
 }
 component_newer() {
@@ -601,11 +621,14 @@ guard_image_override() {
 
 update_components() {
     local shop_current shop_latest cabinet_current cabinet_latest choice shop_target='' cabinet_target=''
-    say 'Проверяем стабильные релизы Remnashop и кабинета…'
+    local page_current page_latest page_target=''
+    say 'Проверяем стабильные релизы Remnashop, кабинета и страницы подписки…'
     read -r shop_current shop_latest < <(component_status shop)
     read -r cabinet_current cabinet_latest < <(component_status cabinet)
+    read -r page_current page_latest < <(component_status page)
     say "Remnashop   $(component_version_text "$shop_current" "$shop_latest")"
     say "Кабинет     $(component_version_text "$cabinet_current" "$cabinet_latest")"
+    say "Подписка    $(component_version_text "$page_current" "$page_latest")"
     if component_newer "$shop_current" "$shop_latest" && [[ $shop_current == v1.* && $shop_latest == v1.* ]]; then
         if [[ $cabinet_current == '-' ]] && ! cabinet_exists; then
             shop_target=$shop_latest
@@ -630,7 +653,11 @@ update_components() {
         cabinet_only=$cabinet_latest
         say "2. Обновить кабинет до $cabinet_only"
     fi
-    if [[ -z $shop_target && -z $cabinet_only ]]; then
+    if component_newer "$page_current" "$page_latest" && [[ $page_latest == v1.* ]]; then
+        page_target=$page_latest
+        say "3. Обновить страницу подписки до $page_target"
+    fi
+    if [[ -z $shop_target && -z $cabinet_only && -z $page_target ]]; then
         say 'Совместимого обновления для установки из меню нет.'
         say 'Версии и требования: https://remnashop.dev/docs/getting-started/requirements/'
         return
@@ -640,11 +667,14 @@ update_components() {
     case $choice in
         1) [[ -n $shop_target ]] || die 'Этот вариант недоступен.' ;;
         2) [[ -n $cabinet_only ]] || die 'Этот вариант недоступен.'; shop_target=''; cabinet_target=$cabinet_only ;;
+        3) [[ -n $page_target ]] || die 'Этот вариант недоступен.'
+           page_update "$page_current" "$page_target"; return ;;
         0|'') return 0 ;;
         *) die 'Неизвестный вариант.' ;;
     esac
     say 'Примечания к релизам: https://remnashop.dev/docs/overview/whats-new/'
     confirm 'Создать резервную копию и применить обновление? Сервисы могут быть временно недоступны.' || return 0
+    need_shop
     apply_component_updates "$shop_target" "$cabinet_target"
 }
 
@@ -695,4 +725,250 @@ backup_stack() {
     (cd -- "$out" && sha256sum config.tar.gz database.dump media.tar.gz > SHA256SUMS)
     trap - ERR
     say "Копия создана: $out"
+}
+
+# Subscription page. Keep the implementation inside the original release file
+# set so older installers can unpack this release via their strict allowlist.
+page_frontend_visible() {
+    local mounts path
+    mounts=$(timeout 4 docker inspect --type container --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$PAGE_SERVICE" 2>/dev/null) || return 1
+    while IFS= read -r path; do
+        case $path in
+            /opt/app/frontend/assets/remnashop.json) ;;
+            /opt|/opt/app|/opt/app/frontend|/opt/app/frontend/*) return 1 ;;
+        esac
+    done <<< "$mounts"
+}
+page_cached_version() {
+    local digest tag
+    [[ -f $DATA/page.version && ! -L $DATA/page.version ]] || return 1
+    read -r digest tag < "$DATA/page.version" || return 1
+    [[ $digest == "$1" && $digest =~ ^sha256:[a-f0-9]{64}$ ]] && component_tag "$tag" && say "$tag"
+}
+page_cache_version() {
+    local tmp
+    [[ -d $DATA && $1 =~ ^sha256:[a-f0-9]{64}$ ]] && component_tag "$2" || return 1
+    tmp=$(mktemp "$DATA/.page-version.XXXXXX") || return
+    printf '%s %s\n' "$1" "$2" > "$tmp" && mv -fT -- "$tmp" "$DATA/page.version"
+}
+page_find() {
+    local directory file
+    PAGE_DIR=''
+    PAGE_PROJECT=''
+    PAGE_FILES=()
+    if compose_labels "$PAGE_SERVICE"; then
+        PAGE_DIR=$FOUND_DIR
+        PAGE_PROJECT=$FOUND_PROJECT
+        PAGE_FILES=("${FOUND_FILES[@]}")
+        return
+    fi
+    for directory in "$PAGE_HOME" "${PAGE_HOME%/*}"; do
+        if file=$(compose_file "$directory" "$PAGE_SERVICE"); then
+            PAGE_DIR=$directory
+            mapfile -t PAGE_FILES < <(compose_files "$file")
+            return
+        fi
+    done
+    return 1
+}
+page_compose() {
+    local path
+    local -a flags=(--project-directory "$PAGE_DIR")
+    [[ -z $PAGE_PROJECT ]] || flags+=(-p "$PAGE_PROJECT")
+    for path in "${PAGE_FILES[@]}"; do flags+=(-f "$path"); done
+    COMPOSE_REMOVE_ORPHANS=0 docker compose "${flags[@]}" "$@"
+}
+page_verify() {
+    local state
+    state=$(docker inspect --type container --format '{{.Image}} {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$PAGE_SERVICE") || return
+    [[ $state == "$1 true healthy" ]] && page_frontend_visible
+}
+page_start() {
+    page_compose up -d --no-deps --pull never --wait --wait-timeout 150 "$PAGE_SERVICE" && page_verify "$1"
+}
+page_backup() {
+    local dir file idx=0
+    mkdir -p "$DATA/backups"
+    dir=$(mktemp -d "$DATA/backups/subpage-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") || return
+    for file in "${PAGE_FILES[@]}" "$PAGE_DIR/.env" "$PAGE_DIR/remnashop.json" "${2:-}"; do
+        [[ -f $file ]] || continue
+        idx=$((idx + 1))
+        cp -L -- "$file" "$dir/$idx-${file##*/}" || return
+        printf '%s %s\n' "$idx" "$file" >> "$dir/paths" || return
+    done
+    PAGE_ROLLBACK="local/remnashop-page-rollback:${dir##*/}"
+    docker image tag "$1" "$PAGE_ROLLBACK" || return
+    printf '%s\n' "$1" "$PAGE_ROLLBACK" > "$dir/image"
+    say "Резервная копия: $dir"
+}
+page_config() {
+    page_compose config --format json | python3 -c '
+import json, os, sys
+service, ref = sys.argv[1:]
+cfg = json.load(sys.stdin)["services"][service]
+if cfg.get("build") or cfg.get("image") != ref or cfg.get("container_name") != service:
+    sys.exit("Образ или имя контейнера отличается от конфигурации Compose.")
+for mount in cfg.get("volumes", []):
+    path = mount.get("target", "").rstrip("/")
+    if path == "/opt/app/frontend/assets/remnashop.json":
+        src = mount.get("source", "")
+        if mount.get("type") != "bind" or not os.path.isfile(src) or "\n" in src:
+            sys.exit("Не найден файл remnashop.json.")
+        print(src)
+    elif path in ("/opt", "/opt/app", "/opt/app/frontend") or path.startswith("/opt/app/frontend/"):
+        sys.exit("Внешний интерфейс перекрывает образ. Проверьте volumes.")
+' "$PAGE_SERVICE" "$1"
+}
+page_update() (
+    local current=$1 target=$2 old ref id conf overlay next backup='' old_cid config_id
+    component_newer "$current" "$target" && [[ $target == v1.* ]] || die 'Совместимого обновления нет.'
+    page_find && [[ -n $PAGE_PROJECT ]] || die 'Не удалось определить исходный проект Compose.'
+    read -r old_cid old ref < <(docker inspect --type container --format '{{.Id}} {{.Image}} {{.Config.Image}}' "$PAGE_SERVICE")
+    [[ $ref == "$PAGE_REPO:latest" || $ref == "$PAGE_REPO" || $ref == "$PAGE_REPO:$current" ]] ||
+        die 'Нестандартный или изменившийся тег. Обновление отменено.'
+    page_verify "$old" || die 'Для обновления нужна исправная страница со встроенным интерфейсом.'
+    config_id=$(page_compose ps -q "$PAGE_SERVICE")
+    [[ $config_id == "$old_cid" ]] || die 'Проверьте проект Compose.'
+    conf=$(page_config "$ref") || return
+    overlay="$PAGE_DIR/.remnashop-installer-page-images.yml"
+    guard_image_override "$overlay"
+    if [[ -e $overlay && " ${PAGE_FILES[*]} " != *" $overlay "* ]]; then die "Найден неактивный файл $overlay. Проверьте проект."; fi
+    say "Страница подписки $current → $target · $PAGE_DIR"
+    say 'Проверьте совместимость кабинета: https://remnashop.dev/docs/getting-started/subscription-page/'
+    confirm 'Сохранить копию и обновить только страницу подписки?' || return 0
+    page_backup "$old" "$conf" || return
+    docker pull "$PAGE_REPO:$target" || return
+    id=$(docker image inspect --format '{{.Id}}' "$PAGE_REPO:$target")
+    [[ $id =~ ^sha256:[a-f0-9]{64}$ && $id != "$old" ]] || die 'Проверьте идентификатор нового образа.'
+    [[ $(docker inspect --type container --format '{{.Id}}' "$PAGE_SERVICE") == "$old_cid" ]] ||
+        die 'Контейнер изменился. Вернитесь в меню.'
+    if [[ $ref == "$PAGE_REPO:$current" ]]; then
+        # A pinned project needs a persistent Compose override. Keep the
+        # original file order for rollback and never edit the panel YAML.
+        local -a original_files=("${PAGE_FILES[@]}")
+        if [[ -f $overlay ]]; then
+            backup=$(mktemp "$PAGE_DIR/.page-saved.XXXXXX")
+            cp -- "$overlay" "$backup"
+        fi
+        next=$(mktemp "$PAGE_DIR/.page-image.XXXXXX")
+        printf '%s\nservices:\n  %s:\n    image: %s\n' "$MANAGED_IMAGE_HEADER" "$PAGE_SERVICE" "$PAGE_REPO:$target" > "$next"
+        local known found=''
+        for known in "${PAGE_FILES[@]}"; do if [[ $known == "$overlay" ]]; then found=yes; fi; done
+        [[ $found == yes ]] || PAGE_FILES+=("$overlay")
+        mv -fT -- "$next" "$overlay"
+    else
+        # Keep :latest working with plain docker compose in a shared project.
+        docker image tag "$id" "$PAGE_REPO:latest" || return
+    fi
+    if ! page_start "$id"; then
+        say 'Не прошла проверка готовности. Возвращаем прежнюю страницу.'
+        if [[ $ref == "$PAGE_REPO:$current" ]]; then
+            if [[ -n $backup ]]; then mv -fT -- "$backup" "$overlay"; else rm -f -- "$overlay"; fi
+            PAGE_FILES=("${original_files[@]}")
+        fi
+        docker image tag "$old" "$ref"
+        page_start "$old" || die "Откат не завершён. Старый образ: $PAGE_ROLLBACK."
+        die 'Обновление отменено, предыдущая версия восстановлена.'
+    fi
+    if [[ -n $backup ]]; then rm -f -- "$backup"; fi
+    page_cache_version "$id" "$target" || true
+    say "Страница подписки обновлена до $target."
+)
+
+page_install() (
+    local target=$1 domain web panel token id method
+    component_tag "$target" && [[ $target == v1.* ]] || die 'Не удалось выбрать стабильный релиз 1.x.'
+    if page_find || docker container inspect "$PAGE_SERVICE" >/dev/null 2>&1 ||
+        [[ -e $PAGE_HOME || -L $PAGE_HOME ]]; then
+        die 'Проект, каталог или контейнер страницы уже существует. Повторная установка запрещена.'
+    fi
+    domain=$(read_domain 'Отдельный домен страницы подписки')
+    read -rp 'Домен кабинета без https:// (Enter — без кабинета): ' web
+    [[ -z $web ]] || { valid_domain "$web" && [[ ${web,,} != "$domain" ]]; } || die 'Проверьте домен кабинета.'
+    read -rp 'Панель Remnawave: [1] HTTPS-домен, [2] локальная Docker-сеть (1): ' method
+    case ${method:-1} in
+        1)
+            panel=$(read_domain 'Домен Remnawave')
+            [[ $panel != "$domain" && $panel != "${web,,}" ]] || die 'Для панели нужен другой домен.'
+            panel=https://$panel ;;
+        2)
+            docker network inspect "$NETWORK" >/dev/null || die "Не найдена сеть $NETWORK."
+            panel=http://remnawave:3000 ;;
+        *) die 'Неизвестный способ подключения.' ;;
+    esac
+    say "Страница $target · https://$domain → 127.0.0.1:3010 · $panel"
+    say 'Потребуется прокси HTTPS. Настройки панели и действующего прокси не изменятся.'
+    confirm "Создать отдельный проект $PAGE_HOME?" || return 0
+    read -rsp 'API-токен Remnawave для страницы подписки: ' token
+    printf '\n'
+    [[ $token =~ ^[a-zA-Z0-9._~+%=/:-]{16,2048}$ ]] || die 'Недопустимый формат токена.'
+    docker pull "$PAGE_REPO:$target" || return
+    id=$(docker image inspect --format '{{.Id}}' "$PAGE_REPO:$target")
+    [[ $id =~ ^sha256:[a-f0-9]{64}$ ]] || die 'Не удалось проверить образ.'
+    mkdir -p -- "${PAGE_HOME%/*}"
+    mkdir -m 700 -- "$PAGE_HOME" || return
+    PAGE_DIR=$PAGE_HOME
+    PAGE_PROJECT=remnashop-subpage
+    PAGE_FILES=("$PAGE_HOME/docker-compose.yml")
+    printf 'APP_PORT=3010\nREMNAWAVE_PANEL_URL=%s\nREMNAWAVE_API_TOKEN=%s\n' "$panel" "$token" > "$PAGE_HOME/.env"
+    unset token
+    if [[ -n $web ]]; then printf '{"cabinetUrl":"https://%s"}\n' "${web,,}"; else printf '{}\n'; fi > "$PAGE_HOME/remnashop.json"
+    chmod 644 "$PAGE_HOME/remnashop.json"
+    cat > "${PAGE_FILES[0]}" <<YAML
+name: $PAGE_PROJECT
+services:
+  $PAGE_SERVICE:
+    image: $PAGE_REPO:$target
+    container_name: $PAGE_SERVICE
+    hostname: $PAGE_SERVICE
+    restart: unless-stopped
+    env_file: [.env]
+    ports:
+      - "127.0.0.1:3010:3010"
+    volumes:
+      - ./remnashop.json:/opt/app/frontend/assets/remnashop.json:ro
+YAML
+    if [[ $panel == http://remnawave:3000 ]]; then
+        printf '    networks: [%s]\nnetworks:\n  %s:\n    external: true\n' "$NETWORK" "$NETWORK" >> "${PAGE_FILES[0]}"
+    fi
+    page_compose config -q
+    if ! page_start "$id"; then
+        die "Страница не запустилась. Проверьте порт, панель и .env в $PAGE_HOME, затем выполните docker compose up -d в этом каталоге."
+    fi
+    page_cache_version "$id" "$target" || true
+    say "Контейнер $target готов. Направьте https://$domain/ на http://127.0.0.1:3010, включая /assets/."
+    say "В настройках Remnawave укажите SUB_PUBLIC_DOMAIN=$domain."
+    if [[ -n $web ]]; then
+        say "Добавьте https://$domain в APP_ORIGINS магазина через запятую, сохранив прежние адреса. Пересоздайте API магазина."
+        say 'Для перехода к продлению из версии 1.1.1 нужен кабинет 1.3.1 или новее.'
+    fi
+    say 'Откройте полную ссылку тестовой подписки в браузере.'
+)
+subscription_menu() {
+    local installed latest choice
+    read -r installed latest < <(component_status page)
+    case $installed in
+        -)
+            if page_find; then die "Найден Compose в $PAGE_DIR. Проверьте запуск имеющегося сервиса."; fi
+            read -r _ latest < <(component_remote page - - - -) || die 'Не удалось получить релиз страницы с GitHub.'
+            page_install "$latest"
+            return ;;
+        '~') die 'Другой образ или внешний интерфейс. Автоматическая замена отключена. https://remnashop.dev/docs/getting-started/subscription-page/' ;;
+    esac
+    say "Страница подписки · $(component_version_text "$installed" "$latest")"
+    page_find || die 'Не удалось определить файлы Compose.'
+    say "Проект: $PAGE_DIR"
+    if component_newer "$installed" "$latest" && [[ $latest == v1.* ]]; then say "1. Обновить до $latest"; fi
+    say '2. Перезапустить страницу после изменения инструкций'
+    say '0. Назад'
+    read -rp 'Выберите действие: ' choice || return 0
+    case $choice in
+        1) page_update "$installed" "$latest" ;;
+        2)
+            compose_labels "$PAGE_SERVICE" || die 'Не удалось подтвердить проект.'
+            confirm 'Перезапустить только страницу подписки?' || return 0
+            page_compose restart --no-deps "$PAGE_SERVICE" ;;
+        0|'') return 0 ;;
+        *) die 'Неизвестный вариант.' ;;
+    esac
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.3
+VERSION=0.0.4-rc.1
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
@@ -112,7 +112,8 @@ MENU_ITEMS=(
     '7. Перезапустить Remnashop'
     '8. Сделать резервную копию'
     '9. Проверить и обновить установщик'
-    'U. Обновить Remnashop / кабинет'
+    'U. Обновить компоненты'
+    'S. Страница подписки'
 )
 
 dashboard_notice() {
@@ -130,7 +131,9 @@ component_version_text() {
         -) say '—'; return ;;
         '~') say 'Другой образ'; return ;;
     esac
-    if [[ $latest == '!' ]]; then
+    if [[ $installed == '?' && $latest == '!' ]]; then
+        say 'Неизвестна · сбой проверки'
+    elif [[ $latest == '!' ]]; then
         say "$installed · сбой проверки"
     elif [[ $installed == '?' ]]; then
         if component_tag "$latest"; then say "Неизвестна (релиз $latest)"; else say 'Неизвестна'; fi
@@ -158,7 +161,7 @@ dashboard_row() {
 }
 dashboard() {
     local width=$1 version=$2 channel=$3 shop_version=$4 cabinet_version=$5 notice=$6
-    local page=${8:-} component_updates=${9:-} inner left=48 right rule i title=' REMNASHOP / INSTALLER '
+    local page=${8:-} component_updates=${9:-} inner left=44 right rule i title=' REMNASHOP / INSTALLER '
     local accent='' dim='' reset='' signal='' warning='' item update_item=''
     ((width >= 28)) || width=28
     ((width <= 106)) || width=106
@@ -175,7 +178,7 @@ dashboard() {
         " Установщик  v$version"
         " Remnashop   $shop_version"
         " Кабинет     $cabinet_version"
-        ''
+        " Подписка    ${PAGE_DISPLAY:-—}"
         " Канал       $channel"
         ''
         " $notice"
@@ -188,7 +191,7 @@ dashboard() {
         for i in 1 2 3 4 5 6 7 8 9; do menu+=(" ${MENU_ITEMS[i]}"); done
         update_item=" ${MENU_ITEMS[10]}"
         if [[ $component_updates == yes ]]; then update_item=' U. ! Доступно обновление'; fi
-        menu+=("$update_item" " ${MENU_ITEMS[0]}")
+        menu+=(" ${MENU_ITEMS[11]}" "$update_item" " ${MENU_ITEMS[0]}")
     fi
     printf -v rule '%*s' "$inner" ''
     rule=${rule// /─}
@@ -203,7 +206,7 @@ dashboard() {
             dashboard_cell "$left" "$item"
             printf '%s%s│%s' "$reset" "$dim" "$reset"
             if ((i == 7)); then printf '%s' "$signal"; fi
-            if ((i == 2 || i == 3)) && [[ ${status[i]} == *' → '* ]]; then printf '%s' "$warning"; fi
+            if ((i >= 2 && i <= 4)) && [[ ${status[i]} == *' → '* ]]; then printf '%s' "$warning"; fi
             dashboard_cell "$right" "${status[i]:-}"
             printf '%s%s│%s\n' "$reset" "$dim" "$reset"
         done
@@ -212,8 +215,8 @@ dashboard() {
             dashboard_row "$inner" "$item"
             if [[ -n $page && ${#item} -gt $inner ]]; then dashboard_row "$inner" " ${item:inner}"; fi
         done
-        printf '%s├%s┤%s\n' "$dim" "$rule" "$reset"
-        for i in 1 2 3 5 7; do dashboard_row "$inner" "${status[i]}"; done
+        if [[ -n $page ]]; then printf '%s├%s┤%s\n' "$dim" "$rule" "$reset"; fi
+        for i in 1 2 3 4 5 7; do dashboard_row "$inner" "${status[i]}"; done
     fi
     printf '%s╰%s╯%s\n' "$dim" "$rule" "$reset"
 }
@@ -265,6 +268,7 @@ tui_check_components() {
     (
         check_component_updates shop &
         check_component_updates cabinet &
+        check_component_updates page &
         wait
     ) </dev/null >/dev/null 2>&1 &
     UI_COMPONENT_WORKER=$!
@@ -273,8 +277,10 @@ component_dashboard_state() {
     local shop_installed=$1 shop_latest=$2 cabinet_installed=$3 cabinet_latest=$4
     SHOP_DISPLAY=$(component_version_text "$shop_installed" "$shop_latest")
     CABINET_DISPLAY=$(component_version_text "$cabinet_installed" "$cabinet_latest")
+    PAGE_DISPLAY=$(component_version_text "${5:--}" "${6:--}")
     COMPONENT_NOTICE=''
-    if component_newer "$shop_installed" "$shop_latest" || component_newer "$cabinet_installed" "$cabinet_latest"; then
+    if component_newer "$shop_installed" "$shop_latest" || component_newer "$cabinet_installed" "$cabinet_latest" ||
+        component_newer "${5:--}" "${6:--}"; then
         COMPONENT_NOTICE=yes
     fi
 }
@@ -299,7 +305,7 @@ tui_open_action() {
 tui_dispatch() {
     local action=$1 title
     shift
-    if [[ $action == u ]]; then title=${MENU_ITEMS[10]}; else title=${MENU_ITEMS[action]}; fi
+    case $action in u) title=${MENU_ITEMS[10]} ;; s) title=${MENU_ITEMS[11]} ;; *) title=${MENU_ITEMS[action]} ;; esac
     tui_open_action "$title" "$@"
     if COMPOSE_ANSI=never COMPOSE_PROGRESS=plain bash "$ENTRY" --action "$action"; then
         printf '\nЗавершено.\n'
@@ -327,7 +333,7 @@ exec_active_installer() {
 tui_run() {
     local channel='' version key read_status cols=80 rows=24 next_channel
     local tag='' rendered state shop_installed='-' shop_latest='-' cabinet_installed='-' cabinet_latest='-'
-    local SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
+    local page_installed='-' page_latest='-' PAGE_DISPLAY SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
     tui_begin
     UI_CACHE=$(mktemp -d)
     UI_RESIZE=1
@@ -351,23 +357,24 @@ tui_run() {
             if [[ -s $UI_CACHE/tag ]]; then read -r tag < "$UI_CACHE/tag" || true; fi
             if [[ -s $UI_CACHE/shop ]]; then read -r shop_installed shop_latest < "$UI_CACHE/shop" || true; fi
             if [[ -s $UI_CACHE/cabinet ]]; then read -r cabinet_installed cabinet_latest < "$UI_CACHE/cabinet" || true; fi
-            state="$tag $shop_installed $shop_latest $cabinet_installed $cabinet_latest"
+            if [[ -s $UI_CACHE/page ]]; then read -r page_installed page_latest < "$UI_CACHE/page" || true; fi
+            state="$tag $shop_installed $shop_latest $cabinet_installed $cabinet_latest $page_installed $page_latest"
             if [[ ${UI_RESIZE:-} == 1 ]]; then
                 read -r rows cols <<< "$(tui_dimensions)"
                 UI_RESIZE=0
                 rendered='?'
             fi
             if [[ $state != "$rendered" ]]; then
-                component_dashboard_state "$shop_installed" "$shop_latest" "$cabinet_installed" "$cabinet_latest"
+                component_dashboard_state "$shop_installed" "$shop_latest" "$cabinet_installed" "$cabinet_latest" "$page_installed" "$page_latest"
                 printf '\e[?25l\e[2J\e[H'
                 dashboard "$((cols - 1))" "$version" "$channel" "$SHOP_DISPLAY" "$CABINET_DISPLAY" "$(dashboard_notice "$channel" "$version" "$tag")" color '' "$COMPONENT_NOTICE"
-                say 'Клавиши 1–9, U — выбрать  ·  0 — выход'
+                say 'Клавиши 1–9, S, U — выбрать  ·  0 — выход'
                 rendered=$state
             fi
             if IFS= read -rsn1 -t 1 key; then
                 case $key in
                     0) return 0 ;;
-                    [1-9uU])
+                    [1-9uUsS])
                         tui_dispatch "${key,,}" "$rows" "$cols" "$version" "$channel" "$SHOP_DISPLAY" "$CABINET_DISPLAY" \
                             "$(dashboard_notice "$channel" "$version" "$tag")"
                         UI_NEXT_COMPONENT_CHECK=0
@@ -384,7 +391,7 @@ tui_run() {
 }
 entrypoint() {
     local option rows cols
-    local shop_installed shop_latest cabinet_installed cabinet_latest SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
+    local shop_installed shop_latest cabinet_installed cabinet_latest page_installed page_latest PAGE_DISPLAY SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
     case ${1:-} in
         --version) say "$VERSION"; return ;;
         --preview) menu_text; return ;;
@@ -419,16 +426,17 @@ entrypoint() {
     while true; do
         read -r shop_installed shop_latest < <(component_status shop)
         read -r cabinet_installed cabinet_latest < <(component_status cabinet)
-        component_dashboard_state "$shop_installed" "$shop_latest" "$cabinet_installed" "$cabinet_latest"
+        read -r page_installed page_latest < <(component_status page)
+        component_dashboard_state "$shop_installed" "$shop_latest" "$cabinet_installed" "$cabinet_latest" "$page_installed" "$page_latest"
         dashboard 92 "$(active_version)" "$(read_channel)" "$SHOP_DISPLAY" "$CABINET_DISPLAY" 'Установщик — пункт 9' plain '' "$COMPONENT_NOTICE"
         find_installation
         show_installation
         read -rp 'Выберите пункт: ' option || return 0
         if [[ $option == 0 ]]; then return 0; fi
-        if [[ $option =~ ^[1-9uU]$ ]]; then
+        if [[ $option =~ ^[1-9uUsS]$ ]]; then
             if ! bash "$ENTRY" --action "${option,,}"; then say 'Действие завершилось ошибкой. Проверьте сообщение выше.'; fi
         else
-            say 'Введите 0–9 или U.'
+            say 'Введите 0–9, S или U.'
         fi
         read -rp 'Enter — вернуться в меню ' _ || return 0
         exec_active_installer
@@ -456,7 +464,8 @@ run_action() {
         7) need_docker; need_shop; restart_stack ;;
         8) need_docker; need_shop; backup_stack ;;
         9) update_installer ;;
-        u) need_docker; need_shop; update_components ;;
+        s) need_docker; subscription_menu ;;
+        u) need_docker; update_components ;;
         *) die 'Неизвестное действие.' ;;
     esac
 }

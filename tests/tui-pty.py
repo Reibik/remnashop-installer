@@ -64,7 +64,7 @@ def main():
             wait_for("Доступна v9.9.9-rc.1".encode())
             wait_for("U. ! Доступно обновление".encode())
             wait_for("v1.1.0 → v1.1.1".encode())
-            for action in [*"123456789", "u"]:
+            for action in [*"123456789", "s", "u"]:
                 started = len(transcript)
                 os.write(master, action.upper().encode())
                 wait_for(f"ACTION:{action}".encode(), started)

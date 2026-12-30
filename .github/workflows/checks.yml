@@ -17,10 +17,12 @@ jobs:
           bash tests/channels.sh
           bash tests/tui.sh
           bash tests/component-updates.sh
+          bash tests/subscription.sh
           python3 tests/tui-pty.py
   docker-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+      - run: bash tests/subscription-docker.sh
       - run: bash tests/docker-integration.sh
