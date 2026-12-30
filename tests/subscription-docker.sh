@@ -46,7 +46,7 @@ services:
   neighbor:
     image: $PAGE_REPO:v1.1.0
     container_name: ri-neighbor-$$
-    healthcheck: {disable: true}
+    healthcheck: {test: ["CMD", "true"], interval: 1s, timeout: 2s, retries: 3}
   $PAGE_SERVICE:
     image: $PAGE_REPO:latest
     container_name: $PAGE_SERVICE

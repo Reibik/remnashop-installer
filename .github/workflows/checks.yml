@@ -8,7 +8,7 @@ jobs:
   smoke:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: |
           for script in install.sh lib/*.sh tests/*.sh; do bash -n "$script"; done
           shellcheck -x -S warning install.sh lib/*.sh tests/*.sh
@@ -23,6 +23,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: bash tests/subscription-docker.sh
       - run: bash tests/docker-integration.sh
