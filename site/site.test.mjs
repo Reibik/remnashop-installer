@@ -35,7 +35,10 @@ for (const path of paths) {
 
 test("stable install command and upgrade instructions match install.sh", async () => {
   const script = await readFile(new URL("../install.sh", import.meta.url), "utf8");
-  const version = script.match(/^VERSION=([\d.]+)$/m)?.[1];
+  const current = script.match(/^VERSION=(\S+)$/m)?.[1];
+  assert.ok(current);
+  const changelog = await readFile(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+  const version = current.includes("-") ? changelog.match(/^## v(\d+\.\d+\.\d+)\s*$/m)?.[1] : current;
   assert.ok(version);
   const start = await readFile(new URL("docs/getting-started/index.html", dist), "utf8");
   assert.ok(start.includes(`release=v${version}`));
@@ -47,4 +50,5 @@ test("stable install command and upgrade instructions match install.sh", async (
   const log = await readFile(new URL("docs/changelog/index.html", dist), "utf8");
   assert.match(log, /data-release="stable"/);
   assert.ok(log.includes(`v${version}`));
+  assert.ok(log.includes(`v${current}`));
 });

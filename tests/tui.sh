@@ -18,7 +18,7 @@ printf '%s\n' "$wide" | grep -E 'Remnashop +v1\.1\.0'
 printf '%s\n' "$wide" | grep -E 'Кабинет +v1\.0\.1'
 short=$(dashboard 48 0.0.2-rc.2 stable v1.1.0 v1.0.1 'Версия актуальна')
 while IFS= read -r line; do test "${#line}" -le 48; done <<< "$short"
-[[ $short == *'Версия актуальна'* ]]
+[[ $short == *'Установщик актуален'* ]]
 [[ $wide != *$'\e'* ]]
 for action in {1..11}; do
     title=${MENU_ITEMS[action]}
@@ -27,8 +27,36 @@ for action in {1..11}; do
     [[ $panel != *'УПРАВЛЕНИЕ'* ]]
 done
 panel=$(dashboard 45 0.0.2-rc.3 stable v1.1.0 v1.0.1 'Версия актуальна' plain "${MENU_ITEMS[4]}")
-[[ $panel == *'ОПЕРАЦИЯ'* && $panel == *'Версия актуальна'* ]]
+[[ $panel == *'ОПЕРАЦИЯ'* && $panel == *'Установщик актуален'* ]]
 while IFS= read -r line; do test "${#line}" -le 45; done <<< "$panel"
+
+
+# Plain and coloured frames span the requested number of cells, including
+# compact terminals and both sides of the layout breakpoint.
+PAGE_DISPLAY='v1.1.0 → v1.1.1'
+for width in 28 40 48 74 75 79 96 112; do
+    for height in 12 17 21 24; do
+        frame=$(dashboard "$width" "$VERSION" prerelease v1.3.1 v1.3.1 'Версия актуальна' plain '' yes 10 "$height")
+        [[ $frame == *'› U.'* && $frame == *'0 Выход'* || $frame == *'› U.'* && $frame == *'0  Выход'* ]]
+        test "$(wc -l <<< "$frame")" -le "$height"
+        while IFS= read -r line; do test "${#line}" -eq "$width"; done <<< "$frame"
+    done
+done
+full=$(dashboard 96 "$VERSION" prerelease v1.3.1 v1.3.1 'Версия актуальна' plain '' yes 11)
+[[ $full == *'Установщик актуален'* && $full == *'U · Есть обновления'* && $full == *'› S.'* && $full == *'Установите, обновите или'* ]]
+test "$(NO_COLOR=1 dashboard 96 "$VERSION" prerelease v1.3.1 v1.3.1 'Версия актуальна' color '' yes 11)" = "$full"
+for term in xterm xterm-256color; do
+    coloured=$(NO_COLOR='' COLORTERM='' TERM=$term dashboard 96 "$VERSION" prerelease v1.3.1 v1.3.1 'Версия актуальна' color '' yes 11)
+    [[ $coloured == *$'\e['* ]]
+    test "$(sed -E $'s/\e\\[[0-9;]*m//g' <<< "$coloured")" = "$full"
+done
+cursor=0
+tui_arrow <<< '[A'
+test "${MENU_ORDER[cursor]}" = 10
+tui_arrow <<< 'OB'
+test "${MENU_ORDER[cursor]}" = 1
+tui_arrow <<< '[3~'
+test "$cursor" = 0
 
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT

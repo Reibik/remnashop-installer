@@ -5,6 +5,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import signal
 import struct
 import subprocess
 import tempfile
@@ -62,8 +63,30 @@ def main():
 
         try:
             wait_for("Доступна v9.9.9-rc.1".encode())
-            wait_for("U. ! Доступно обновление".encode())
+            wait_for("Доступно обновление".encode())
             wait_for("v1.1.0 → v1.1.1".encode())
+            # Select the next item and activate it with Enter. Escape sequences
+            # containing numbers must not dispatch the corresponding hotkey.
+            started = len(transcript)
+            os.write(master, b"\x1b[3~\x1b[B")
+            wait_for("Подключите веб-кабинет".encode(), started)
+            assert b"ACTION:" not in transcript[started:]
+            os.write(master, b"\r")
+            wait_for(b"ACTION:2", started)
+            wait_for("вернуться в меню".encode(), started)
+            returned = len(transcript)
+            os.write(master, b"\n")
+            wait_for("Подключите веб-кабинет".encode(), returned)
+            started = len(transcript)
+            os.write(master, b"\x1b[A")
+            wait_for("Установка магазина".encode(), started)
+            # Resize and verify that the active item is retained.
+            for cols, label in [(50, "↑↓ Выбор"), (104, "Быстрый запуск")]:
+                started = len(transcript)
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
+                os.kill(process.pid, signal.SIGWINCH)
+                wait_for(label.encode(), started)
+                assert "› 1.".encode() in transcript[started:]
             for action in [*"123456789", "s", "u"]:
                 started = len(transcript)
                 os.write(master, action.upper().encode())
@@ -72,13 +95,14 @@ def main():
                 screen = transcript[started:]
                 assert "ОПЕРАЦИЯ".encode() in screen
                 assert "ВЕРСИИ".encode() in screen
+                assert "U · Есть обновления".encode() in screen
                 assert "Доступна v9.9.9-rc.1".encode() in screen
                 assert re.search(rb"\x1b\[\d+;\d+r", screen)
                 assert b"OUTPUT:35" in screen
                 assert b"\x1b[?1049l" not in screen
                 returned = len(transcript)
                 os.write(master, b"\n")
-                wait_for("Клавиши 1–9".encode(), returned)
+                wait_for("Быстрый запуск".encode(), returned)
             os.write(master, b"0")
             wait_for(b"\x1b[?1049l")
             assert process.wait(timeout=8) == 0

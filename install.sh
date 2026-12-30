@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.4
+VERSION=0.0.5-rc.1
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
@@ -103,10 +103,10 @@ deps() {
 }
 MENU_ITEMS=(
     '0. Выход'
-    '1. Установить Remnashop и веб-кабинет'
-    '2. Добавить кабинет к Remnashop'
-    '3. Настроить подключение к Remnawave'
-    '4. Настроить или проверить прокси и HTTPS'
+    '1. Установить магазин и кабинет'
+    '2. Добавить веб-кабинет'
+    '3. Подключить Remnawave'
+    '4. Настроить прокси и HTTPS'
     '5. Проверить сервисы и вебхуки'
     '6. Посмотреть логи'
     '7. Перезапустить Remnashop'
@@ -148,80 +148,239 @@ local_version_text() {
     read -r installed _ < <(component_local "$1")
     component_version_text "$installed" '-'
 }
+# Item numbers remain the public --action interface; visual order is independent.
+MENU_ORDER=(1 2 3 4 11 5 6 7 8 9 10)
+MENU_HINTS=(
+    ''
+    'Установка магазина|и веб-кабинета с нуля.'
+    'Подключите веб-кабинет|к работающему магазину.'
+    'Проверьте адрес панели|и доступ к API Remnawave.'
+    'Выберите Caddy, Nginx|или свой обратный прокси.'
+    'Проверьте HTTPS, сервисы|и вебхуки Telegram.'
+    'Посмотрите последние|сообщения контейнеров.'
+    'При перезапуске магазин|будет недоступен.'
+    'Сохраните базу данных,|файлы и настройки.'
+    'Смените канал или версию|самого установщика.'
+    'Выберите компонент.|Перед обновлением будет|создана резервная копия.'
+    'Установите, обновите или|перезапустите страницу|подписки.'
+)
+
+# All layout widths refer to visible cells; escape sequences are added last.
 dashboard_cell() {
-    local width=$1 value=$2
-    value=${value:0:width}
-    printf '%s%*s' "$value" "$((width - ${#value}))" ''
+    local size=$1 text=$2
+    ((size > 0)) || return 0
+    if ((${#text} > size)); then text="${text:0:size-1}…"; fi
+    printf '%s%*s' "$text" "$((size - ${#text}))" ''
 }
-dashboard_row() {
-    local width=$1 value=$2
-    printf '%s│%s' "$dim" "$reset"
-    dashboard_cell "$width" "$value"
-    printf '%s│%s\n' "$dim" "$reset"
+dashboard_pair() {
+    local size=$1 label=$2 value=$3 style=$4 space
+    space=$((size - ${#value} - 2))
+    ((space > ${#label})) || space=$((${#label} + 1))
+    printf '%s' "$muted"
+    dashboard_cell "$space" "$label"
+    printf '%s' "$style"
+    dashboard_cell "$((size - space))" "$value"
+}
+dashboard_item() {
+    local size=$1 index=$2 label=${MENU_ITEMS[$2]} style=$ink marker=' ' hot=$mint
+    if [[ $index == 10 && $component_updates == yes ]]; then
+        label='U. Доступно обновление'
+        style=$gold
+        hot=$gold
+    elif [[ $index == 9 && $notice == Доступна* ]]; then
+        style=$gold
+        hot=$gold
+    fi
+    if ((size < ${#label} + 3)); then label=${compact_titles[index]}; fi
+    if [[ $index == "$selected" ]]; then
+        marker='›'
+        style=$highlight
+        hot=$highlight
+    fi
+    printf '%s %s %s%s' "$hot" "$marker" "${label:0:2}" "$style"
+    dashboard_cell "$((size - 5))" "${label:2}"
 }
 dashboard() {
     local width=$1 version=$2 channel=$3 shop_version=$4 cabinet_version=$5 notice=$6
-    local page=${8:-} component_updates=${9:-} inner left=44 right rule i title=' REMNASHOP / INSTALLER '
-    local accent='' dim='' reset='' signal='' warning='' item update_item=''
+    local page=${8:-} component_updates=${9:-} selected=${10:-0} height=${11:-24}
+    local border='' ink='' muted='' mint='' gold='' highlight='' reset='' heading='' bar=''
+    local inner left right rule i n key item title badge footer installer_state update_state
+    local -a compact_titles=('0. Выход' '1. Магазин и кабинет' '2. Добавить кабинет' '3. Панель Remnawave'
+        '4. Прокси и HTTPS' '5. Проверка сервисов' '6. Логи' '7. Перезапуск' '8. Резервная копия'
+        '9. Установщик' 'U. Обновления' 'S. Страница подписки')
+    local -a labels=('Remnashop' 'Кабинет' 'Подписка' 'Установщик')
+    local -a values=("$shop_version" "$cabinet_version" "${PAGE_DISPLAY:-—}" "v$version")
+    local -a hints=() menu=() side=() styles=()
     ((width >= 28)) || width=28
-    ((width <= 106)) || width=106
+    ((width <= 112)) || width=112
     inner=$((width - 2))
+    left=$((inner / 2))
+    ((left >= 40)) || left=40
     right=$((inner - left - 1))
     if [[ ${7:-} == color && -z ${NO_COLOR:-} ]]; then
-        accent=$'\e[1;36m'; dim=$'\e[36m'; reset=$'\e[0m'
-        warning=$'\e[1;33m'
-        if [[ $notice == Доступна* ]]; then signal=$warning; else signal=$accent; fi
+        reset=$'\e[0m'
+        if [[ ${COLORTERM:-} == truecolor || ${COLORTERM:-} == 24bit ]]; then
+            bar=$'\e[0;48;2;14;25;40m'
+            border=$bar$'\e[38;2;56;91;107m'
+            ink=$bar$'\e[38;2;225;235;244m'
+            muted=$bar$'\e[38;2;154;180;201m'
+            mint=$bar$'\e[1;38;2;87;225;190m'
+            gold=$bar$'\e[1;38;2;255;204;105m'
+            heading=$bar$'\e[1;38;2;142;188;255m'
+            highlight=$'\e[0;1;38;2;8;38;43;48;2;100;230;196m'
+        elif [[ ${TERM:-} == *256color* ]]; then
+            bar=$'\e[0;48;5;234m'
+            border=$bar$'\e[38;5;66m'
+            ink=$bar$'\e[38;5;255m'
+            muted=$bar$'\e[38;5;152m'
+            mint=$bar$'\e[1;38;5;85m'
+            gold=$bar$'\e[1;38;5;222m'
+            heading=$bar$'\e[1;38;5;111m'
+            highlight=$'\e[0;1;38;5;234;48;5;85m'
+        else
+            border=$'\e[0;36m'; ink=$reset; muted=$reset; mint=$'\e[1;36m'
+            gold=$'\e[1;33m'; heading=$'\e[1;34m'; highlight=$'\e[0;1;7m'
+        fi
     fi
-    case $channel in stable) channel=Release ;; prerelease) channel=Pre-release ;; *) channel='—' ;; esac
-    local -a status=(
-        ' ВЕРСИИ'
-        " Установщик  v$version"
-        " Remnashop   $shop_version"
-        " Кабинет     $cabinet_version"
-        " Подписка    ${PAGE_DISPLAY:-—}"
-        " Канал       $channel"
-        ''
-        " $notice"
-    )
-    local -a menu=()
-    if [[ -n $page ]]; then
-        menu=(' ОПЕРАЦИЯ' " $page")
-    else
-        menu=(' УПРАВЛЕНИЕ')
-        for i in 1 2 3 4 5 6 7 8 9; do menu+=(" ${MENU_ITEMS[i]}"); done
-        update_item=" ${MENU_ITEMS[10]}"
-        if [[ $component_updates == yes ]]; then update_item=' U. ! Доступно обновление'; fi
-        menu+=(" ${MENU_ITEMS[11]}" "$update_item" " ${MENU_ITEMS[0]}")
-    fi
+    case $channel in stable) badge=Release ;; prerelease) badge=Pre-release ;; *) badge='Выбор канала' ;; esac
+    title='  >_  REMNASHOP  /  Installer'
+    if [[ ${UI_PREVIEW:-} == yes ]]; then badge="Демо · $badge"; fi
+    if ((inner < ${#title} + ${#badge} + 5)); then title='  REMNASHOP'; fi
+    if ((inner < ${#title} + ${#badge} + 3)); then title=' RS'; fi
     printf -v rule '%*s' "$inner" ''
     rule=${rule// /─}
-    printf '%s╭%s╮%s\n' "$dim" "$rule" "$reset"
-    printf '%s│%s%s' "$dim" "$reset" "$accent"; dashboard_cell "$inner" "$title"; printf '%s%s│%s\n' "$reset" "$dim" "$reset"
-    printf '%s├%s┤%s\n' "$dim" "$rule" "$reset"
-    if ((right >= 28)); then
-        for ((i=0;i<${#menu[@]} || i<${#status[@]};i++)); do
-            item=${menu[i]:-}
-            printf '%s│%s' "$dim" "$reset"
-            if [[ $component_updates == yes && $item == "$update_item" ]]; then printf '%s' "$warning"; fi
-            dashboard_cell "$left" "$item"
-            printf '%s%s│%s' "$reset" "$dim" "$reset"
-            if ((i == 7)); then printf '%s' "$signal"; fi
-            if ((i >= 2 && i <= 4)) && [[ ${status[i]} == *' → '* ]]; then printf '%s' "$warning"; fi
-            dashboard_cell "$right" "${status[i]:-}"
-            printf '%s%s│%s\n' "$reset" "$dim" "$reset"
-        done
-    else
-        for item in "${menu[@]}"; do
-            dashboard_row "$inner" "$item"
-            if [[ -n $page && ${#item} -gt $inner ]]; then dashboard_row "$inner" " ${item:inner}"; fi
-        done
-        if [[ -n $page ]]; then printf '%s├%s┤%s\n' "$dim" "$rule" "$reset"; fi
-        for i in 1 2 3 4 5 7; do dashboard_row "$inner" "${status[i]}"; done
+    printf '%s╭%s╮%s\n' "$border" "$rule" "$reset"
+    printf '%s│%s' "$border" "$mint"
+    dashboard_cell "$((inner - ${#badge} - 2))" "$title"
+    printf '%s%s  %s│%s\n' "$heading" "$badge" "$border" "$reset"
+    installer_state=$notice
+    if [[ $notice == 'Версия актуальна' ]]; then installer_state='Установщик актуален'; fi
+    if [[ $notice == Доступна* ]]; then installer_state="9 · $notice"; fi
+    update_state='Компоненты без обновлений'
+    if [[ $component_updates == yes || " ${values[*]} " == *' → '* ]]; then
+        update_state='U · Есть обновления'
+    elif [[ " ${values[*]} " == *' … '* ]]; then
+        update_state='Проверяем компоненты…'
+    elif [[ " ${values[*]} " == *'сбой'* || " ${values[*]} " == *'Неизвестна'* || " ${values[*]} " == *'Другой образ'* ]]; then
+        update_state='Проверены не все версии'
+    elif [[ $shop_version == — && $cabinet_version == — && ${PAGE_DISPLAY:-—} == — ]]; then
+        update_state='Нет данных о версиях'
+    elif [[ $notice == 'Управление каналом' || $notice == 'Канал не выбран' ]]; then
+        update_state='Локальные версии'
     fi
-    printf '%s╰%s╯%s\n' "$dim" "$rule" "$reset"
+    for i in 0 1 2 3; do
+        styles[i]=$ink
+        case ${values[i]} in
+            *' → '*|*сбой*|Неизвестна*) styles[i]=$gold ;;
+            —|…|'Другой образ') styles[i]=$muted ;;
+        esac
+    done
+    if [[ -n $page ]]; then
+        menu=('ОПЕРАЦИЯ' "$page")
+        for i in "${MENU_ORDER[@]}"; do
+            if [[ $page == "${MENU_ITEMS[i]}" ]]; then selected=$i; break; fi
+        done
+    elif ((right >= 32 && height >= 22)); then
+        menu=('УСТАНОВКА И НАСТРОЙКА' 1 2 3 4 11 '' 'ОБСЛУЖИВАНИЕ' 5 6 7 8 '' 'ОБНОВЛЕНИЯ' 9 10)
+    else
+        menu=("${MENU_ORDER[@]}")
+    fi
+    IFS='|' read -ra hints <<< "${MENU_HINTS[selected]}"
+    if [[ -z $page ]] && ((height < 17 || (right < 32 && height < 22))); then
+        # Short terminals scroll the selection rather than the whole frame.
+        local start=0 visible=$((height - 6))
+        ((visible > 0)) || visible=1
+        for i in "${!menu[@]}"; do
+            if [[ ${menu[i]} == "$selected" ]] && ((i >= visible)); then start=$((i - visible + 1)); fi
+        done
+        printf '%s├%s┤%s\n' "$border" "$rule" "$reset"
+        for key in "${menu[@]:start:visible}"; do
+            printf '%s│' "$border"
+            dashboard_item "$inner" "$key"
+            printf '%s│%s\n' "$border" "$reset"
+        done
+        printf '%s├%s┤%s\n' "$border" "$rule" "$reset"
+    elif ((right >= 32)); then
+        printf '%s├%s┬%s┤%s\n' "$border" "${rule:0:left}" "${rule:0:right}" "$reset"
+        side=('ВЕРСИИ' 0 1 2 3 '' "$installer_state" "$update_state")
+        if [[ -n $page ]]; then
+            if ((${#page} + 3 > left && selected > 0)); then menu[1]=${compact_titles[selected]}; fi
+            menu+=('' "${hints[@]}")
+        elif ((height >= 22)); then
+            side=('ВЕРСИИ' 0 1 2 3 '' '' 'СТАТУС' "$installer_state" "$update_state" '' '' 'ПОДСКАЗКА' "${hints[@]}")
+        fi
+        n=${#menu[@]}
+        ((n >= ${#side[@]})) || n=${#side[@]}
+        for ((i=0;i<n;i++)); do
+            printf '%s│' "$border"
+            item=${menu[i]:-}
+            if [[ -z $page && $item =~ ^[0-9]+$ ]]; then
+                dashboard_item "$left" "$item"
+            else
+                if [[ -z $page || $i == 0 ]]; then printf '%s' "$heading"
+                elif ((i == 1)); then printf '%s' "$mint"
+                else printf '%s' "$muted"; fi
+                dashboard_cell "$left" "  $item"
+            fi
+            printf '%s│' "$border"
+            key=${side[i]:-}
+            if [[ $key =~ ^[0-3]$ ]]; then
+                dashboard_pair "$right" "  ${labels[key]}" "${values[key]}" "${styles[key]}"
+            else
+                case $key in
+                    ВЕРСИИ|СТАТУС|ПОДСКАЗКА) printf '%s' "$heading" ;;
+                    '9 · '*|'U · '*|'GitHub недоступен'|'Проверены не все версии') printf '%s' "$gold" ;;
+                    'Установщик актуален') printf '%s' "$mint" ;;
+                    *) printf '%s' "$muted" ;;
+                esac
+                dashboard_cell "$right" "  $key"
+            fi
+            printf '%s│%s\n' "$border" "$reset"
+        done
+        if [[ -n $page ]]; then
+            printf '%s╰%s┴%s╯%s\n' "$border" "${rule:0:left}" "${rule:0:right}" "$reset"
+            return
+        fi
+        printf '%s├%s┴%s┤%s\n' "$border" "${rule:0:left}" "${rule:0:right}" "$reset"
+    else
+        printf '%s├%s┤%s\n' "$border" "$rule" "$reset"
+        if [[ -n $page ]]; then
+            if ((${#page} + 2 > inner && selected > 0)); then page=${compact_titles[selected]}; fi
+            printf '%s│%s' "$border" "$heading"; dashboard_cell "$inner" ' ОПЕРАЦИЯ'; printf '%s│%s\n' "$border" "$reset"
+            printf '%s│%s' "$border" "$mint"; dashboard_cell "$inner" " $page"; printf '%s│%s\n' "$border" "$reset"
+        else
+            for key in "${menu[@]}"; do
+                printf '%s│' "$border"
+                dashboard_item "$inner" "$key"
+                printf '%s│%s\n' "$border" "$reset"
+            done
+        fi
+        printf '%s├─%s ВЕРСИИ %s%s┤%s\n' "$border" "$heading" "$border" "${rule:9}" "$reset"
+        for i in 0 1 2 3; do
+            printf '%s│' "$border"
+            dashboard_pair "$inner" " ${labels[i]}" "${values[i]}" "${styles[i]}"
+            printf '%s│%s\n' "$border" "$reset"
+        done
+        printf '%s│%s' "$border" "$muted"; dashboard_cell "$inner" " $installer_state"; printf '%s│%s\n' "$border" "$reset"
+    fi
+    if [[ -z $page ]]; then
+        footer='  ↑ ↓  Выбор    ·    Enter  Открыть    ·    1–9, S, U  Быстрый запуск    ·    0  Выход'
+        if ((inner < ${#footer})); then footer='  ↑ ↓  Выбор    ·    Enter  Открыть    ·    1–9  S  U    ·    0  Выход'; fi
+        if ((inner < ${#footer})); then footer=' ↑↓ Выбор   Enter Открыть   1–9 S U   0 Выход'; fi
+        if ((inner < ${#footer})); then footer=' ↑↓  Enter   1–9 S U   0 Выход'; fi
+        if ((inner < ${#footer})); then footer=' ↑↓ Enter  1–9 SU  0 Выход'; fi
+        if [[ ${UI_PLAIN_INPUT:-} == yes ]]; then footer=' 1–9, S, U · 0 Выход'; fi
+        printf '%s│%s' "$border" "$muted"; dashboard_cell "$inner" "$footer"; printf '%s│%s\n' "$border" "$reset"
+    fi
+    printf '%s╰%s╯%s\n' "$border" "$rule" "$reset"
 }
 menu_text() {
-    dashboard 92 "$VERSION" '' '—' '—' 'Проверка при запуске'
+    local mode=plain cols=97 rows=24 UI_PREVIEW=yes PAGE_DISPLAY='v1.1.0 → v1.1.1'
+    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+        mode=color
+        read -r rows cols <<< "$(tui_dimensions)"
+    fi
+    dashboard "$((cols - 1))" "$VERSION" prerelease v1.3.1 v1.3.1 'Версия актуальна' "$mode" '' yes 11 "$rows"
 }
 
 tui_supported() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]]; }
@@ -294,7 +453,7 @@ tui_dimensions() {
 tui_open_action() {
     local title=$1 rows=$2 cols=$3 version=$4 channel=$5 shop_version=$6 cabinet_version=$7 notice=$8
     local header first_line
-    header=$(dashboard "$((cols - 1))" "$version" "$channel" "${shop_version:-—}" "${cabinet_version:-—}" "$notice" color "$title")
+    header=$(dashboard "$((cols - 1))" "$version" "$channel" "${shop_version:-—}" "${cabinet_version:-—}" "$notice" color "$title" "${COMPONENT_NOTICE:-}")
     first_line=$(printf '%s\n' "$header" | wc -l)
     first_line=$((first_line + 2))
     printf '\e[r\e[?25h\e[2J\e[H%s\n\n' "$header"
@@ -316,7 +475,8 @@ tui_dispatch() {
     printf '\e[r'
 }
 tui_channel_menu() {
-    local rows cols
+    local rows cols PAGE_DISPLAY
+    PAGE_DISPLAY=$(local_version_text page)
     tui_begin
     read -r rows cols <<< "$(tui_dimensions)"
     tui_dispatch 9 "$rows" "$cols" "$(active_version)" "$(read_channel)" \
@@ -330,10 +490,28 @@ exec_active_installer() {
         exec bash "$active"
     fi
 }
+# Consume the whole CSI/SS3 sequence so digits inside e.g. Delete cannot
+# accidentally invoke a numbered action. A lone Escape is ignored.
+tui_arrow() {
+    local token i
+    IFS= read -rsn1 -t 0.15 token || return 0
+    [[ $token == '[' || $token == O ]] || return 0
+    for ((i=0;i<16;i++)); do
+        IFS= read -rsn1 -t 0.15 token || return 0
+        case $token in
+            A) cursor=$(((cursor + ${#MENU_ORDER[@]} - 1) % ${#MENU_ORDER[@]})); return ;;
+            B) cursor=$(((cursor + 1) % ${#MENU_ORDER[@]})); return ;;
+            H) cursor=0; return ;;
+            F) cursor=$((${#MENU_ORDER[@]} - 1)); return ;;
+            [0-9\;?]) ;;
+            *) return ;;
+        esac
+    done
+}
 tui_run() {
-    local channel='' version key read_status cols=80 rows=24 next_channel
-    local tag='' rendered state shop_installed='-' shop_latest='-' cabinet_installed='-' cabinet_latest='-'
-    local page_installed='-' page_latest='-' PAGE_DISPLAY SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
+    local channel='' version key read_status cursor=0 frame idx cols=80 rows=24 next_channel
+    local tag='' rendered state shop_installed='…' shop_latest='-' cabinet_installed='…' cabinet_latest='-'
+    local page_installed='…' page_latest='-' PAGE_DISPLAY SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
     tui_begin
     UI_CACHE=$(mktemp -d)
     UI_RESIZE=1
@@ -358,7 +536,7 @@ tui_run() {
             if [[ -s $UI_CACHE/shop ]]; then read -r shop_installed shop_latest < "$UI_CACHE/shop" || true; fi
             if [[ -s $UI_CACHE/cabinet ]]; then read -r cabinet_installed cabinet_latest < "$UI_CACHE/cabinet" || true; fi
             if [[ -s $UI_CACHE/page ]]; then read -r page_installed page_latest < "$UI_CACHE/page" || true; fi
-            state="$tag $shop_installed $shop_latest $cabinet_installed $cabinet_latest $page_installed $page_latest"
+            state="$cursor $tag $shop_installed $shop_latest $cabinet_installed $cabinet_latest $page_installed $page_latest"
             if [[ ${UI_RESIZE:-} == 1 ]]; then
                 read -r rows cols <<< "$(tui_dimensions)"
                 UI_RESIZE=0
@@ -366,15 +544,22 @@ tui_run() {
             fi
             if [[ $state != "$rendered" ]]; then
                 component_dashboard_state "$shop_installed" "$shop_latest" "$cabinet_installed" "$cabinet_latest" "$page_installed" "$page_latest"
-                printf '\e[?25l\e[2J\e[H'
-                dashboard "$((cols - 1))" "$version" "$channel" "$SHOP_DISPLAY" "$CABINET_DISPLAY" "$(dashboard_notice "$channel" "$version" "$tag")" color '' "$COMPONENT_NOTICE"
-                say 'Клавиши 1–9, S, U — выбрать  ·  0 — выход'
+                frame=$(dashboard "$((cols - 1))" "$version" "$channel" "$SHOP_DISPLAY" "$CABINET_DISPLAY" \
+                    "$(dashboard_notice "$channel" "$version" "$tag")" color '' "$COMPONENT_NOTICE" "${MENU_ORDER[cursor]}" "$rows")
+                printf '\e[?25l\e[H%s\e[J' "$frame"
                 rendered=$state
             fi
             if IFS= read -rsn1 -t 1 key; then
                 case $key in
+                    $'\e') tui_arrow; continue ;;
+                    ''|$'\r') key=${MENU_ITEMS[MENU_ORDER[cursor]]:0:1} ;;
+                esac
+                case $key in
                     0) return 0 ;;
                     [1-9uUsS])
+                        for idx in "${!MENU_ORDER[@]}"; do
+                            if [[ ${MENU_ITEMS[MENU_ORDER[idx]]:0:1} == "${key^^}" ]]; then cursor=$idx; break; fi
+                        done
                         tui_dispatch "${key,,}" "$rows" "$cols" "$version" "$channel" "$SHOP_DISPLAY" "$CABINET_DISPLAY" \
                             "$(dashboard_notice "$channel" "$version" "$tag")"
                         UI_NEXT_COMPONENT_CHECK=0
@@ -390,7 +575,7 @@ tui_run() {
     done
 }
 entrypoint() {
-    local option rows cols
+    local option rows cols UI_PLAIN_INPUT=no
     local shop_installed shop_latest cabinet_installed cabinet_latest page_installed page_latest PAGE_DISPLAY SHOP_DISPLAY CABINET_DISPLAY COMPONENT_NOTICE
     case ${1:-} in
         --version) say "$VERSION"; return ;;
@@ -413,6 +598,7 @@ entrypoint() {
         if tui_supported; then
             tui_begin
             read -r rows cols <<< "$(tui_dimensions)"
+            PAGE_DISPLAY=$(local_version_text page)
             tui_open_action 'Выбор канала' "$rows" "$cols" "$VERSION" '' \
                 "$(local_version_text shop)" "$(local_version_text cabinet)" 'Канал не выбран'
         fi
@@ -423,6 +609,7 @@ entrypoint() {
     fi
     exec_active_installer
     if tui_supported; then tui_run; return; fi
+    UI_PLAIN_INPUT=yes
     while true; do
         read -r shop_installed shop_latest < <(component_status shop)
         read -r cabinet_installed cabinet_latest < <(component_status cabinet)

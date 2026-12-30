@@ -60,5 +60,5 @@ test "$(component_status cabinet)" = '? v1.1.1'
 test "$(component_version_text '?' v1.1.1)" = 'Неизвестна (релиз v1.1.1)'
 
 wide=$(dashboard 92 0.0.2 stable v1.1.0 'v1.1.0 → v1.1.1' 'Версия актуальна' plain '' yes)
-[[ $wide == *'U. ! Доступно обновление'* && $wide == *'v1.1.0 → v1.1.1'* ]]
+[[ $wide == *'U. Доступно обновление'* && $wide == *'v1.1.0 → v1.1.1'* ]]
 printf 'Component update and version tests passed.\n'

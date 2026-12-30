@@ -13,7 +13,7 @@ component_dashboard_state v1.3.1 v1.3.1 v1.3.1 v1.3.1 v1.1.0 v1.1.1
 test "$COMPONENT_NOTICE" = yes
 for width in 48 79 92; do
     screen=$(dashboard "$width" "$VERSION" prerelease "$SHOP_DISPLAY" "$CABINET_DISPLAY" OK plain '' "$COMPONENT_NOTICE")
-    [[ $screen == *'S. Страница подписки'* && $screen == *'U. ! Доступно обновление'* && $screen == *'v1.1.0 → v1.1.1'* ]]
+    [[ $screen == *'S. Страница подписки'* && $screen == *'U. Доступно обновление'* && $screen == *'v1.1.0 → v1.1.1'* ]]
     while IFS= read -r line; do test "${#line}" -le "$width"; done <<< "$screen"
 done
 component_dashboard_state - - - - v1.1.1 v1.1.1
