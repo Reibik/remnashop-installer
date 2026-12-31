@@ -3,7 +3,6 @@ import fcntl
 import os
 from pathlib import Path
 import pty
-import re
 import select
 import signal
 import struct
@@ -21,8 +20,22 @@ def main():
         fixture = Path(temporary)
         (fixture / "channel").write_text("prerelease\n", encoding="utf-8")
         (fixture / "action.sh").write_text(
+            'source ./install.sh\n'
+            'if [[ $2 == 3 ]]; then\n'
+            '  tui_read -s "Ключ проверки: " value\n'
+            '  [[ $value == secret-fixture ]] || exit 3\n'
+            '  confirm "Принять настройки?" || exit 4\n'
+            'fi\n'
+            'if [[ $2 == 6 ]]; then\n'
+            '  printf "remnashop | ERROR stop\\n"\n'
+            '  printf "remnashop | INFO \\033[31mhello\\033[0m\\n"\n'
+            'fi\n'
             'for ((line=1;line<=35;line++)); do printf "OUTPUT:%s\\n" "$line"; done\n'
-            'printf "ACTION:%s\\n" "$2"\n',
+            'if [[ $2 == 6 ]]; then\n'
+            '  printf \'remnashop-cabinet | 192.0.2.1 - - [31/Dec/2026:01:15:13 +0000] "GET /status?q=hidden HTTP/1.1" 503 17 "-" "Example"\\n\'\n'
+            'fi\n'
+            'printf "ACTION:%s\\n" "$2"\n'
+            'if [[ $2 == 8 ]]; then echo "Копия не завершена" >&2; exit 7; fi\n',
             encoding="utf-8",
         )
         master, slave = pty.openpty()
@@ -59,7 +72,7 @@ def main():
                 if not data:
                     break
                 transcript.extend(data)
-            assert needle in transcript[start:], transcript.decode(errors="replace")
+            assert needle in transcript[start:], transcript[-6500:].decode(errors="replace")
 
         try:
             wait_for("Доступна v9.9.9-rc.1".encode())
@@ -83,13 +96,18 @@ def main():
             # Resize and verify that the active item is retained.
             for cols, label in [(50, "↑↓ Выбор"), (104, "Быстрый запуск")]:
                 started = len(transcript)
-                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 34, cols, 0, 0))
                 os.kill(process.pid, signal.SIGWINCH)
                 wait_for(label.encode(), started)
                 assert "› 1.".encode() in transcript[started:]
             for action in [*"123456789", "s", "u"]:
                 started = len(transcript)
                 os.write(master, action.upper().encode())
+                if action == "3":
+                    wait_for("Ключ проверки".encode(), started)
+                    os.write(master, b"secret-fixture\n")
+                    wait_for("Принять настройки?".encode(), started)
+                    os.write(master, b"y\n")
                 wait_for(f"ACTION:{action}".encode(), started)
                 wait_for("вернуться в меню".encode(), started)
                 screen = transcript[started:]
@@ -97,7 +115,30 @@ def main():
                 assert "ВЕРСИИ".encode() in screen
                 assert "U · Есть обновления".encode() in screen
                 assert "Доступна v9.9.9-rc.1".encode() in screen
-                assert re.search(rb"\x1b\[\d+;\d+r", screen)
+                assert "Готово".encode() in screen or action == "8"
+                assert b"secret-fixture" not in screen
+                if action == "8":
+                    assert "Ошибка · код 7".encode() in screen
+                    assert "Копия не завершена".encode() in screen
+                if action == "6":
+                    assert b"GET /status" in screen and b"503" in screen
+                    assert b"q=hidden" not in screen
+                    assert b"\x1b[31m" not in screen
+                    pos = len(transcript)
+                    os.write(master, b"e")
+                    wait_for("E Все".encode(), pos)
+                    assert b"ERROR" in transcript[pos:] and b"OUTPUT:" not in transcript[pos:]
+                    pos = len(transcript)
+                    os.write(master, b"d")
+                    wait_for(b"q=hidden", pos)
+                    wait_for("D Кратко".encode(), pos)
+                if action == "5":
+                    pos = len(transcript)
+                    os.write(master, b"\x1b[H")
+                    wait_for(b"OUTPUT:1 ", pos)
+                    pos = len(transcript)
+                    os.write(master, b"\x1b[F")
+                    wait_for(b"OUTPUT:35", pos)
                 assert b"OUTPUT:35" in screen
                 assert b"\x1b[?1049l" not in screen
                 returned = len(transcript)

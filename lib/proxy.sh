@@ -198,8 +198,8 @@ setup_proxy() {
     local domain web choice email
     domain=$(env_get "$SHOP/.env" APP_DOMAIN)
     web=$(env_get "$SHOP/.env" CABINET_DOMAIN)
-    say 'Прокси: [1] Caddy, [2] Nginx + Certbot, [3] существующий прокси, [4] проверить HTTPS, [0] назад'
-    read -rp 'Выбор: ' choice
+    printf '%s\n' '1. Caddy' '2. Nginx + Certbot' '3. Существующий прокси' '4. Проверить HTTPS' '0. Назад'
+    tui_read 'Выбор: ' choice
     case $choice in
         0) return 0 ;;
         4) verify_proxy; return ;;
@@ -215,7 +215,7 @@ setup_proxy() {
         say 'Сохраните существующие сайты. Перед публикацией заблокируйте /api/v1/auth/bootstrap.'
         return
     fi
-    read -rp "Email для Let's Encrypt: " email
+    tui_read "Email для Let's Encrypt: " email
     [[ $email =~ ^[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]] || die 'Некорректный email.'
     if [[ $choice == 1 ]]; then install_caddy "$domain" "$web" "$email"; else install_nginx "$domain" "$web" "$email"; fi
 }

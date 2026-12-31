@@ -61,6 +61,24 @@ test "${MENU_ORDER[cursor]}" = 1
 tui_arrow <<< '[3~'
 test "$cursor" = 0
 
+# Static previews use the same renderer as live actions and never call Docker.
+(
+    docker() { exit 91; }
+    export NO_COLOR=1
+    logs=$(tui_preview_action logs)
+    [[ $logs == *'ЖУРНАЛ'* && $logs == *'12:41:13'* && $logs == *'GET /api/auth/methods'* ]]
+    [[ $logs == *'Проблем 2'* && $logs != *'192.0.2.1'* && $logs != *$'\e'* ]]
+    [[ $(tui_preview_action check) == *'Telegram webhook: OK'* ]]
+    UI_PREVIEW=yes
+    for cols in 30 47 76 81 113 180; do
+        frame=$(tui_sample logs | tui_console 6 24 "$cols" "${MENU_ITEMS[6]}" "$VERSION" prerelease v1 v2 'Версия актуальна')
+        width=$((cols-1))
+        if ((width > 112)); then width=112; fi
+        while IFS= read -r line; do test "${#line}" -eq "$width"; done <<< "$frame"
+        test "$(wc -l <<< "$frame")" -le 24
+    done
+)
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 output=$(

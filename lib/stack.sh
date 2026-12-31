@@ -153,12 +153,12 @@ shop_services() {
 }
 read_panel() {
     local method release
-    read -rp 'Remnawave: [1] HTTPS-домен, [2] локальная Docker-сеть (1): ' method
+    tui_read 'Remnawave: [1] HTTPS-домен, [2] локальная Docker-сеть (1): ' method
     PANEL_COOKIE=''
     case ${method:-1} in
         1)
             PANEL_HOST=$(read_domain 'Домен панели (без https://)')
-            read -rsp 'Cookie eGames key=value (Enter, если не используется): ' PANEL_COOKIE
+            tui_read -s 'Cookie eGames key=value (Enter, если не используется): ' PANEL_COOKIE
             printf '\n'
             [[ -z $PANEL_COOKIE || $PANEL_COOKIE =~ ^[a-zA-Z0-9._-]+=[a-zA-Z0-9._~+%=/:-]+$ ]] || die 'Cookie должна быть в формате key=value.'
             ;;
@@ -168,12 +168,12 @@ read_panel() {
             ;;
         *) die 'Неизвестный способ подключения.' ;;
     esac
-    read -rp 'Версия Remnawave (как указано в панели, например 3.1.0): ' release
+    tui_read 'Версия Remnawave (как указано в панели, например 3.1.0): ' release
     [[ $release =~ ^v?3\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || die 'Эта версия установщика рассчитана на Remnawave 3.x.'
-    read -rsp 'API-токен Remnawave: ' PANEL_TOKEN
+    tui_read -s 'API-токен Remnawave: ' PANEL_TOKEN
     printf '\n'
     [[ $PANEL_TOKEN =~ ^[a-zA-Z0-9._~+%=/:-]{16,2048}$ ]] || die 'Недопустимый формат API-токена.'
-    read -rsp 'WEBHOOK_SECRET_HEADER с панели (от 32 букв/цифр): ' PANEL_SECRET
+    tui_read -s 'WEBHOOK_SECRET_HEADER с панели (от 32 букв/цифр): ' PANEL_SECRET
     printf '\n'
     [[ $PANEL_SECRET =~ ^[a-zA-Z0-9]{32,512}$ ]] || die 'Недопустимый формат секрета вебхука.'
     probe_panel
@@ -363,9 +363,9 @@ show_webhook_hint() {
 }
 setup_owner() {
     local login pass again runner
-    read -rp 'Логин владельца: ' login
-    read -rsp 'Пароль владельца (от 24 символов, A–Z, a–z и цифра): ' pass; printf '\n'
-    read -rsp 'Повторите пароль: ' again; printf '\n'
+    tui_read 'Логин владельца: ' login
+    tui_read -s 'Пароль владельца (от 24 символов, A–Z, a–z и цифра): ' pass; printf '\n'
+    tui_read -s 'Повторите пароль: ' again; printf '\n'
     [[ $pass == "$again" ]] || die 'Пароли не совпадают.'
     valid_owner_password "$pass" || die 'Требуется не менее 24 символов, включая A–Z, a–z и цифру.'
     runner=$(cat <<'PY'
@@ -422,8 +422,10 @@ PY
         shop exec -T remnashop-telegram python -c "$runner"
 }
 check_stack() {
-    shop_services ps
-    if cabinet_exists; then cabinet ps remnashop-cabinet; fi
+    local -a opts=()
+    if [[ ${RS_CONSOLE:-} == 1 ]]; then opts=(--format '{{printf "%-26s" .Service}} {{.Status}}'); fi
+    shop_services ps "${opts[@]}"
+    if cabinet_exists; then cabinet ps "${opts[@]}" remnashop-cabinet; fi
     verify_proxy
     if ! telegram_status; then
         say 'Проверьте токен бота и маршрутизацию /api/v1/telegram.'
@@ -663,7 +665,7 @@ update_components() {
         return
     fi
     say '0. Назад'
-    read -rp 'Выберите действие: ' choice || return 0
+    tui_read 'Выберите действие: ' choice || return 0
     case $choice in
         1) [[ -n $shop_target ]] || die 'Этот вариант недоступен.' ;;
         2) [[ -n $cabinet_only ]] || die 'Этот вариант недоступен.'; shop_target=''; cabinet_target=$cabinet_only ;;
@@ -883,9 +885,9 @@ page_install() (
         die 'Проект, каталог или контейнер страницы уже существует. Повторная установка запрещена.'
     fi
     domain=$(read_domain 'Отдельный домен страницы подписки')
-    read -rp 'Домен кабинета без https:// (Enter — без кабинета): ' web
+    tui_read 'Домен кабинета без https:// (Enter — без кабинета): ' web
     [[ -z $web ]] || { valid_domain "$web" && [[ ${web,,} != "$domain" ]]; } || die 'Проверьте домен кабинета.'
-    read -rp 'Панель Remnawave: [1] HTTPS-домен, [2] локальная Docker-сеть (1): ' method
+    tui_read 'Панель Remnawave: [1] HTTPS-домен, [2] локальная Docker-сеть (1): ' method
     case ${method:-1} in
         1)
             panel=$(read_domain 'Домен Remnawave')
@@ -899,7 +901,7 @@ page_install() (
     say "Страница $target · https://$domain → 127.0.0.1:3010 · $panel"
     say 'Потребуется прокси HTTPS. Настройки панели и действующего прокси не изменятся.'
     confirm "Создать отдельный проект $PAGE_HOME?" || return 0
-    read -rsp 'API-токен Remnawave для страницы подписки: ' token
+    tui_read -s 'API-токен Remnawave для страницы подписки: ' token
     printf '\n'
     [[ $token =~ ^[a-zA-Z0-9._~+%=/:-]{16,2048}$ ]] || die 'Недопустимый формат токена.'
     docker pull "$PAGE_REPO:$target" || return
@@ -961,7 +963,7 @@ subscription_menu() {
     if component_newer "$installed" "$latest" && [[ $latest == v1.* ]]; then say "1. Обновить до $latest"; fi
     say '2. Перезапустить страницу после изменения инструкций'
     say '0. Назад'
-    read -rp 'Выберите действие: ' choice || return 0
+    tui_read 'Выберите действие: ' choice || return 0
     case $choice in
         1) page_update "$installed" "$latest" ;;
         2)
