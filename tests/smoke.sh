@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-bash "$repo/install.sh" --version | grep -Fx '0.0.6-rc.1'
+bash "$repo/install.sh" --version | grep -Fx '0.0.6'
 bash "$repo/install.sh" --preview | grep -F '9. Проверить и обновить установщик'
 
 source "$repo/install.sh"
@@ -38,6 +38,8 @@ for proxy in caddy nginx; do
 done
 
 version_newer 0.1.0 0.0.9
+version_newer 0.0.6 0.0.6-rc.1
+version_newer 0.0.6 0.0.5
 version_newer 0.0.5 0.0.5-rc.1
 version_newer 0.0.5 0.0.4
 version_newer 0.0.4 0.0.4-rc.1

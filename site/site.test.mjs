@@ -7,7 +7,7 @@ const paths = (await readdir(dist, { recursive: true })).filter((path) => path.e
 const publicRoot = new URL("https://reibik.github.io/remnashop-installer/");
 
 test("the published home and introduction paths exist", async () => {
-  for (const route of ["", "docs/overview/introduction/", "docs/getting-started/", "docs/subscription-page/", "docs/maintenance/", "docs/changelog/"]) {
+  for (const route of ["", "docs/overview/introduction/", "docs/getting-started/", "docs/subscription-page/", "docs/diagnostics/", "docs/maintenance/", "docs/changelog/"]) {
     const html = await readFile(new URL(`${route}index.html`, dist), "utf8");
     assert.match(html, /<html lang="ru">/);
     assert.match(html, /<h1(?: |>)/);
@@ -36,6 +36,12 @@ for (const path of paths) {
 test("introduction shows navigation, compact layout and monochrome mode", async () => {
   const overview = await readFile(new URL("docs/overview/introduction/index.html", dist), "utf8");
   for (const text of ["↑", "↓", "Enter", "narrow-preview.png", "NO_COLOR=1"]) assert.ok(overview.includes(text));
+});
+
+test("diagnostics documents both previews, keyboard controls and privacy", async () => {
+  const page = await readFile(new URL("docs/diagnostics/index.html", dist), "utf8");
+  for (const text of ["logs-preview.png", "check-preview.png", "--preview logs", "--preview check",
+    "<strong>E</strong>", "<strong>D</strong>", "IP-адреса"]) assert.ok(page.includes(text), text);
 });
 
 test("stable install command and upgrade instructions match install.sh", async () => {

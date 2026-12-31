@@ -19,7 +19,8 @@ const docs = [
   { slug: "overview/introduction", title: "Введение", description: "Что умеет Remnashop Installer и с чего начать." },
   { slug: "getting-started", title: "Установка", description: "Подготовка сервера, подключение Remnawave и настройка HTTPS." },
   { slug: "subscription-page", title: "Страница подписки", description: "Установка на отдельном домене, обновление и возврат предыдущей версии." },
-  { slug: "maintenance", title: "Обслуживание", description: "Диагностика, резервные копии и обновления." },
+  { slug: "diagnostics", title: "Логи и диагностика", description: "Проверка сервисов, фильтрация ошибок и просмотр подробных записей." },
+  { slug: "maintenance", title: "Обслуживание", description: "Резервные копии и обновления." },
   { slug: "changelog", title: "История изменений", description: "Что изменилось в выпусках установщика." },
 ];
 
@@ -110,7 +111,7 @@ function landing() {
     <div class="feature-list">
       <article><h3>Разверните магазин</h3><p>Установите Remnashop и кабинет или найдите уже работающие проекты Docker Compose.</p></article>
       <article><h3>Подключите панель и HTTPS</h3><p>Свяжите магазин с Remnawave. Выберите Caddy, Nginx с Certbot или свой прокси.</p></article>
-      <article><h3>Управляйте из терминала</h3><p>Проверяйте версии и обновляйте <a href="docs/subscription-page/">страницу подписки</a> отдельно от магазина.</p></article>
+      <article><h3>Управляйте из терминала</h3><p>Проверяйте сервисы, просматривайте <a href="docs/diagnostics/">журнал ошибок</a> и обновляйте <a href="docs/subscription-page/">страницу подписки</a>.</p></article>
     </div>
   </section>
   <section class="quickstart"><div class="frame quick-grid"><div><h2>Быстрый старт</h2><p>Запустите команды на сервере Ubuntu. При первом запуске выберите Release или Pre-release.</p><a class="text-link" href="docs/getting-started/">Требования и установка</a></div>
@@ -145,6 +146,7 @@ const docContent = [
   overview,
   readmeSection("Быстрый старт"),
   readmeSection("Страница подписки"),
+  readmeSection("Логи и диагностика"),
   `## Как обновить установщик\n\n${readmeSection("Как обновить установщик")}\n\n## Операции в меню\n\n${readmeSection("Обслуживание")}\n\n## Проверки и область поддержки\n\n${readmeSection("Проверки и область поддержки")}`,
   changelog.replace(/^# [^\r\n]+\r?\n/, ""),
 ];
@@ -192,8 +194,7 @@ await page("docs", '<!doctype html><html lang="ru"><meta charset="utf-8"><meta h
 await mkdir(join(dist, "assets"), { recursive: true });
 await Promise.all([
   ...["site.css", "site.mjs", "releases.mjs", "icon.svg"].map((file) => copyFile(join(source, file), join(dist, "assets", file))),
-  copyFile(join(root, "docs/narrow-preview.png"), join(dist, "assets/narrow-preview.png")),
-  copyFile(join(root, "docs/action-preview.png"), join(dist, "assets/action-preview.png")),
-  copyFile(join(root, "docs/menu-preview.png"), join(dist, "assets/menu-preview.png")),
+  ...["menu", "narrow", "action", "logs", "check"].map((name) =>
+    copyFile(join(root, "docs", `${name}-preview.png`), join(dist, "assets", `${name}-preview.png`))),
 ]);
 console.log("Site built in site/dist");
