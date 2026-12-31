@@ -33,6 +33,11 @@ for (const path of paths) {
   });
 }
 
+test("introduction shows navigation, compact layout and monochrome mode", async () => {
+  const overview = await readFile(new URL("docs/overview/introduction/index.html", dist), "utf8");
+  for (const text of ["↑", "↓", "Enter", "narrow-preview.png", "NO_COLOR=1"]) assert.ok(overview.includes(text));
+});
+
 test("stable install command and upgrade instructions match install.sh", async () => {
   const script = await readFile(new URL("../install.sh", import.meta.url), "utf8");
   const current = script.match(/^VERSION=(\S+)$/m)?.[1];

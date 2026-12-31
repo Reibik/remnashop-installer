@@ -10,6 +10,9 @@ test "$(dashboard_notice prerelease 0.0.2-rc.2 v0.0.2-rc.10)" = 'Доступн�
 test "$(dashboard_notice prerelease 0.0.2-rc.2 v0.0.2-rc.2)" = 'Версия актуальна'
 test "$(dashboard_notice stable 0.0.1 '!')" = 'GitHub недоступен'
 
+[[ $(VERSION=0.0.5 menu_text) == *'Демо · Release'* ]]
+[[ $(VERSION=0.0.5-rc.1 menu_text) == *'Демо · Pre-release'* ]]
+
 wide=$(dashboard 96 0.0.2-rc.2 prerelease v1.1.0 v1.0.1 'Доступна v0.0.2-rc.10')
 printf '%s\n' "$wide" | grep -F '9. Проверить и обновить установщик'
 printf '%s\n' "$wide" | grep -F 'Доступна v0.0.2-rc.10'

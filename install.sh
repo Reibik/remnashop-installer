@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VERSION=0.0.5-rc.1
+VERSION=0.0.5
 GITHUB_REPO=Reibik/remnashop-installer
 SHOP_HOME=/opt/remnashop
 SHOP=$SHOP_HOME
@@ -375,12 +375,13 @@ dashboard() {
     printf '%s╰%s╯%s\n' "$border" "$rule" "$reset"
 }
 menu_text() {
-    local mode=plain cols=97 rows=24 UI_PREVIEW=yes PAGE_DISPLAY='v1.1.0 → v1.1.1'
+    local mode=plain channel=stable cols=97 rows=24 UI_PREVIEW=yes PAGE_DISPLAY='v1.1.0 → v1.1.1'
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
         mode=color
         read -r rows cols <<< "$(tui_dimensions)"
     fi
-    dashboard "$((cols - 1))" "$VERSION" prerelease v1.3.1 v1.3.1 'Версия актуальна' "$mode" '' yes 11 "$rows"
+    if [[ $VERSION == *-* ]]; then channel=prerelease; fi
+    dashboard "$((cols - 1))" "$VERSION" "$channel" v1.3.1 v1.3.1 'Версия актуальна' "$mode" '' yes 11 "$rows"
 }
 
 tui_supported() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]]; }

@@ -131,7 +131,11 @@ const overview = `Установщик разворачивает Remnashop с T
 
 ## Каналы установки
 
-**Release** предназначен для стабильной установки. **Pre-release** даёт доступ к предварительным версиям из ветки \`dev\`. Канал можно сменить в пункте **9**. В версии **0.0.4** клавиша **S** открывает управление страницей подписки. В пункте **U** можно обновить магазин, кабинет или страницу по отдельности.
+**Release** предназначен для стабильной установки. **Pre-release** даёт доступ к предварительным версиям из ветки \`dev\`. Канал можно сменить в пункте **9**. Для перехода с предварительной версии на стабильную выберите **9 → 2**.
+
+## Управление меню
+
+${readmeSection("Управление меню")}
 
 ## С чего начать
 
@@ -188,6 +192,7 @@ await page("docs", '<!doctype html><html lang="ru"><meta charset="utf-8"><meta h
 await mkdir(join(dist, "assets"), { recursive: true });
 await Promise.all([
   ...["site.css", "site.mjs", "releases.mjs", "icon.svg"].map((file) => copyFile(join(source, file), join(dist, "assets", file))),
+  copyFile(join(root, "docs/narrow-preview.png"), join(dist, "assets/narrow-preview.png")),
   copyFile(join(root, "docs/action-preview.png"), join(dist, "assets/action-preview.png")),
   copyFile(join(root, "docs/menu-preview.png"), join(dist, "assets/menu-preview.png")),
 ]);
