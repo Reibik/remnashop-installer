@@ -1,3 +1,4 @@
+import { landing, documentation, controls, features, featureGuide } from "./views.mjs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,15 +12,32 @@ const md = new MarkdownIt({ html: false, linkify: true });
 const escape = md.utils.escapeHtml;
 const read = (file) => readFile(join(root, file), "utf8");
 const [readme, changelog] = await Promise.all([read("README.md"), read("CHANGELOG.md")]);
-const releases = process.env.GITHUB_ACTIONS === "true"
-  ? await publishedReleases({ token: process.env.GITHUB_TOKEN, signal: AbortSignal.timeout(8000) })
-  : {};
+const releases =
+  process.env.GITHUB_ACTIONS === "true"
+    ? await publishedReleases({ token: process.env.GITHUB_TOKEN, signal: AbortSignal.timeout(8000) })
+    : {};
 
 const docs = [
-  { slug: "overview/introduction", title: "Введение", description: "Что умеет Remnashop Installer и с чего начать." },
-  { slug: "getting-started", title: "Установка", description: "Подготовка сервера, подключение Remnawave и настройка HTTPS." },
-  { slug: "subscription-page", title: "Страница подписки", description: "Установка на отдельном домене, обновление и возврат предыдущей версии." },
-  { slug: "diagnostics", title: "Логи и диагностика", description: "Проверка сервисов, фильтрация ошибок и просмотр подробных записей." },
+  {
+    slug: "overview/introduction",
+    title: "Введение",
+    description: "Что умеет Remnashop Installer и с чего начать.",
+  },
+  {
+    slug: "getting-started",
+    title: "Установка",
+    description: "Подготовка сервера, подключение Remnawave и настройка HTTPS.",
+  },
+  {
+    slug: "subscription-page",
+    title: "Страница подписки",
+    description: "Установка на отдельном домене, обновление и возврат предыдущей версии.",
+  },
+  {
+    slug: "diagnostics",
+    title: "Логи и диагностика",
+    description: "Проверка сервисов, фильтрация ошибок и просмотр подробных записей.",
+  },
   { slug: "maintenance", title: "Обслуживание", description: "Резервные копии и обновления." },
   { slug: "changelog", title: "История изменений", description: "Что изменилось в выпусках установщика." },
 ];
@@ -29,7 +47,10 @@ function readmeSection(title) {
   const start = lines.indexOf(`## ${title}`);
   if (start < 0) throw new Error(`Раздел README не найден: ${title}`);
   const end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
-  return lines.slice(start + 1, end === -1 ? lines.length : end).join("\n").trim();
+  return lines
+    .slice(start + 1, end === -1 ? lines.length : end)
+    .join("\n")
+    .trim();
 }
 
 function markdown(content, base) {
@@ -39,12 +60,15 @@ function markdown(content, base) {
   for (const [index, token] of tokens.entries()) {
     if (token.type === "heading_open") {
       const title = tokens[index + 1].children.map((child) => child.content).join("");
-      const slug = title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+      const slug = title
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, "-")
+        .replace(/^-|-$/g, "");
       const count = counts.get(slug) ?? 0;
       counts.set(slug, count + 1);
       const id = count ? `${slug}-${count + 1}` : slug;
       token.attrSet("id", id);
-      toc.push({ id, title });
+      toc.push({ id, title: escape(title), index });
     }
     for (const child of token.children ?? []) {
       if (child.type === "link_open") {
@@ -58,71 +82,57 @@ function markdown(content, base) {
       }
     }
   }
-  return { body: md.renderer.render(tokens, md.options, {}), toc };
+
+  const sections = [...toc];
+  if (toc[0]?.index !== 0) sections.unshift({ id: "overview", title: "", index: 0, lead: true });
+  return sections.map(({ id, title, index, lead }, i) => {
+    const part = tokens.slice(lead ? 0 : index + 3, sections[i + 1]?.index);
+    const text = part
+      .filter((t) => t.type === "inline" || t.type === "fence")
+      .map((t) => t.content)
+      .join(" ");
+    return { id, title, text, body: md.renderer.render(part, md.options, {}) };
+  });
 }
 
+const version = changelog.match(/^## (v\d+\.\d+\.\d+)\s*$/m)[1];
+const commands = readmeSection("Быстрый старт")
+  .match(/`{3}bash\s*([\s\S]*?)`{3}/)[1]
+  .trim()
+  .split("\n")
+  .map(escape);
+const searchIndex = [];
 function shell({ title, description, base, current, page }) {
-  const docsActive = current ? ' aria-current="true"' : "";
   return `<!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="${escape(description)}"><meta name="theme-color" content="#111f25">
+<meta name="description" content="${escape(description)}"><meta name="theme-color" content="#151b28">
 <title>${escape(title)}</title>
 <link rel="icon" href="${base}assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="${base}assets/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${base}assets/site.css">
 <script type="module" src="${base}assets/site.mjs"></script>
-</head><body>
+</head><body class="${current ? "reader" : "home"}" data-base="${base}">
 <a class="skip" href="#content">Перейти к содержимому</a>
-<header class="topbar"><nav class="frame topnav" aria-label="Основное меню">
-  <a class="brand" href="${base}"><span class="mark" aria-hidden="true">&gt;_</span><span>Remnashop <strong>Installer</strong></span></a>
-  <div class="top-links">
-    <a href="${base}docs/overview/introduction/"${docsActive}>Документация</a>
-    <a href="${repository}">GitHub</a>
-  </div>
-</nav></header>
 ${page}
-<footer class="footer"><div class="frame"><span>Remnashop Installer</span><nav aria-label="Ссылки проекта"><a href="${repository}/releases">Релизы</a><a href="${repository}/issues">Сообщить о проблеме</a></nav></div></footer>
+${controls()}
 </body></html>`;
 }
 
 function releaseLink(channel, label) {
-  const release = releases[channel];
+  const release =
+    releases[channel] ??
+    (channel === "stable" ? { tag: version, url: `${repository}/releases/tag/${version}` } : null);
   return `<a class="release" data-release="${channel}" href="${release?.url ?? repository + "/releases"}"><span>${label}</span><strong>${release?.tag ?? "GitHub Releases"}</strong></a>`;
 }
 
-function landing() {
-  return `<main id="content">
-  <section class="hero"><div class="frame hero-grid">
-    <div class="hero-copy">
-      <p class="label">Установщик для Ubuntu 24.04 LTS</p>
-      <h1>Remnashop<br><em>Installer</em></h1>
-      <p class="hero-description">Установите Telegram-бота, веб-кабинет и страницу подписки. Подключите Remnawave и управляйте обновлениями из одного меню.</p>
-      <div class="actions"><a class="button primary" href="docs/getting-started/">Установить</a><a class="button secondary" href="docs/overview/introduction/">Документация</a></div>
-    </div>
-    <figure class="terminal">
-      <figcaption>Меню установщика <span class="terminal-file">install.sh</span></figcaption>
-      <img src="assets/menu-preview.png" alt="Меню Remnashop Installer с операциями управления и панелью версий">
-      <div class="terminal-meta"><span>Установка и обслуживание</span><span>Docker Compose</span></div>
-    </figure>
-  </div><div class="frame release-line" aria-label="Выпуски установщика">
-    ${releaseLink("stable", "Release")}${releaseLink("preview", "Pre-release")}
-  </div></section>
-  <section class="frame capabilities"><h2>От установки до обслуживания</h2>
-    <div class="feature-list">
-      <article><h3>Разверните магазин</h3><p>Установите Remnashop и кабинет или найдите уже работающие проекты Docker Compose.</p></article>
-      <article><h3>Подключите панель и HTTPS</h3><p>Свяжите магазин с Remnawave. Выберите Caddy, Nginx с Certbot или свой прокси.</p></article>
-      <article><h3>Управляйте из терминала</h3><p>Проверяйте сервисы, просматривайте <a href="docs/diagnostics/">журнал ошибок</a> и обновляйте <a href="docs/subscription-page/">страницу подписки</a>.</p></article>
-    </div>
-  </section>
-  <section class="quickstart"><div class="frame quick-grid"><div><h2>Быстрый старт</h2><p>Запустите команды на сервере Ubuntu. При первом запуске выберите Release или Pre-release.</p><a class="text-link" href="docs/getting-started/">Требования и установка</a></div>
-    <div class="code-shell"><pre data-copy><code>git clone ${repository}.git
-cd remnashop-installer
-sudo bash install.sh</code></pre></div>
-  </div></section>
-</main>`;
-}
-
 const overview = `Установщик разворачивает Remnashop с Telegram-ботом и веб-кабинетом на Ubuntu 24.04 LTS. Он подготовит Docker Compose, подключит магазин к вашей панели Remnawave и настроит маршруты HTTPS.
+
+Если магазин уже работает, мастер найдёт проект Docker Compose и предложит подключить недостающие сервисы. В том же меню можно проверить вебхуки, посмотреть логи и создать резервную копию.
+
+## Возможности
+
+${features.map(([, title, body]) => `- **${title}**. ${body}`).join("\n")}
 
 ## Как работает установщик
 
@@ -152,20 +162,33 @@ const docContent = [
 ];
 
 function docPage(current, index, base) {
-  const { body, toc } = markdown(docContent[index], base);
-  const links = docs.map(({ slug, title }) => `<a href="${base}docs/${slug}/"${slug === current.slug ? ' aria-current="page"' : ""}>${title}</a>`).join("");
-  const next = docs[index + 1];
-  return `<main id="content" class="frame doc-grid">
-    <aside class="doc-sidebar"><nav aria-label="Разделы документации"><p class="sidebar-title">Документация</p>${links}</nav></aside>
-    <article class="article">
-      <header class="article-header"><h1>${current.title}</h1><p>${current.description}</p></header>
-      ${current.slug === "changelog" ? `<div class="docs-releases">${releaseLink("stable", "Release")}${releaseLink("preview", "Pre-release")}</div>` : ""}
-      ${body}
-      ${index === 0 ? '<figure class="doc-preview"><img src="' + base + 'assets/menu-preview.png" alt="Главное меню установщика"></figure>' : ""}
-      ${next ? `<a class="next-page" href="${base}docs/${next.slug}/"><span>Следующий раздел</span><strong>${next.title}</strong></a>` : ""}
-    </article>
-    <aside class="outline"><nav aria-label="Оглавление"><p class="sidebar-title">На этой странице</p>${toc.map(({ id, title }) => `<a href="#${id}">${escape(title)}</a>`).join("")}</nav></aside>
-  </main>`;
+  const sections = markdown(docContent[index], base);
+  if (!sections[0].title)
+    sections[0].title =
+      ["Об установщике", "Перед установкой", "Страница подписки", "Диагностика"][index] || current.title;
+  if (index === 0) {
+    sections[0].body +=
+      '<p>Начните с раздела <a href="' +
+      base +
+      'docs/getting-started/">«Установка»</a>. Если магазин уже работает, откройте <a href="' +
+      base +
+      'docs/maintenance/">«Обслуживание»</a>.</p>';
+    sections.find((s) => s.title === "Возможности").body = featureGuide(base);
+    sections.at(-1).body +=
+      '<figure><img alt="Главное меню установщика" src="' +
+      base +
+      'assets/menu-preview.png" loading="lazy"></figure>';
+  }
+  if (index === 5)
+    sections[0].body =
+      '<div class="releases">' +
+      releaseLink("stable", "Release") +
+      releaseLink("preview", "Pre-release") +
+      "</div>" +
+      sections[0].body;
+  for (const s of sections)
+    searchIndex.push({ page: current.title, slug: current.slug, id: s.id, title: s.title, text: s.text });
+  return documentation(docs, index, base, sections);
 }
 
 async function page(path, html) {
@@ -174,27 +197,58 @@ async function page(path, html) {
   await writeFile(target, html);
 }
 
-await page("", shell({
-  title: "Remnashop Installer",
-  description: "Установка и обновление Remnashop, веб-кабинета и страницы подписки на Ubuntu.",
-  base: "./",
-  page: landing(),
-}));
-await Promise.all(docs.map((doc, index) => {
-  const base = "../".repeat(doc.slug.split("/").length + 1);
-  return page(`docs/${doc.slug}`, shell({
-    title: `${doc.title} — Remnashop Installer`,
-    description: doc.description,
-    base,
-    current: doc.slug,
-    page: docPage(doc, index, base),
-  }));
-}));
-await page("docs", '<!doctype html><html lang="ru"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=overview/introduction/"><title>Документация</title><a href="overview/introduction/">Документация</a></html>');
+await page(
+  "",
+  shell({
+    title: "Remnashop Installer",
+    description: "Установка и обновление Remnashop, веб-кабинета и страницы подписки на Ubuntu.",
+    base: "./",
+    page: landing(version, releaseLink, commands),
+  }),
+);
+await Promise.all(
+  docs.map(async (doc, index) => {
+    const base = "../".repeat(doc.slug.split("/").length + 1);
+    await page(
+      `docs/${doc.slug}`,
+      shell({
+        title: `${doc.title} — Remnashop Installer`,
+        description: doc.description,
+        base,
+        current: doc.slug,
+        page: docPage(doc, index, base),
+      }),
+    );
+    await writeFile(
+      join(dist, "docs", doc.slug, "index.md"),
+      `# ${doc.title}\n\n${docContent[index]}\n`.replaceAll("](docs/", `](${base}assets/`),
+    );
+  }),
+);
+await page(
+  "docs",
+  '<!doctype html><html lang="ru"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=overview/introduction/"><title>Документация</title><a href="overview/introduction/">Документация</a></html>',
+);
 await mkdir(join(dist, "assets"), { recursive: true });
 await Promise.all([
-  ...["site.css", "site.mjs", "releases.mjs", "icon.svg"].map((file) => copyFile(join(source, file), join(dist, "assets", file))),
+  writeFile(join(dist, "assets", "search.json"), JSON.stringify(searchIndex)),
+  ...["latin", "cyrillic"].map((subset) =>
+    copyFile(
+      join(source, "node_modules/@fontsource-variable/inter/files", `inter-${subset}-wght-normal.woff2`),
+      join(dist, "assets", `inter-${subset}.woff2`),
+    ),
+  ),
+  ...["@fontsource-variable/inter", "lucide-static"].map((pkg) =>
+    copyFile(
+      join(source, "node_modules", pkg, "LICENSE"),
+      join(dist, "assets", pkg.split("/").at(-1) + "-LICENSE.txt"),
+    ),
+  ),
+  ...["site.css", "site.mjs", "releases.mjs", "icon.svg"].map((file) =>
+    copyFile(join(source, file), join(dist, "assets", file)),
+  ),
   ...["menu", "narrow", "action", "logs", "check"].map((name) =>
-    copyFile(join(root, "docs", `${name}-preview.png`), join(dist, "assets", `${name}-preview.png`))),
+    copyFile(join(root, "docs", `${name}-preview.png`), join(dist, "assets", `${name}-preview.png`)),
+  ),
 ]);
 console.log("Site built in site/dist");

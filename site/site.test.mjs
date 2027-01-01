@@ -7,7 +7,15 @@ const paths = (await readdir(dist, { recursive: true })).filter((path) => path.e
 const publicRoot = new URL("https://reibik.github.io/remnashop-installer/");
 
 test("the published home and introduction paths exist", async () => {
-  for (const route of ["", "docs/overview/introduction/", "docs/getting-started/", "docs/subscription-page/", "docs/diagnostics/", "docs/maintenance/", "docs/changelog/"]) {
+  for (const route of [
+    "",
+    "docs/overview/introduction/",
+    "docs/getting-started/",
+    "docs/subscription-page/",
+    "docs/diagnostics/",
+    "docs/maintenance/",
+    "docs/changelog/",
+  ]) {
     const html = await readFile(new URL(`${route}index.html`, dist), "utf8");
     assert.match(html, /<html lang="ru">/);
     assert.match(html, /<h1(?: |>)/);
@@ -35,13 +43,22 @@ for (const path of paths) {
 
 test("introduction shows navigation, compact layout and monochrome mode", async () => {
   const overview = await readFile(new URL("docs/overview/introduction/index.html", dist), "utf8");
-  for (const text of ["↑", "↓", "Enter", "narrow-preview.png", "NO_COLOR=1"]) assert.ok(overview.includes(text));
+  for (const text of ["↑", "↓", "Enter", "narrow-preview.png", "NO_COLOR=1"])
+    assert.ok(overview.includes(text));
 });
 
 test("diagnostics documents both previews, keyboard controls and privacy", async () => {
   const page = await readFile(new URL("docs/diagnostics/index.html", dist), "utf8");
-  for (const text of ["logs-preview.png", "check-preview.png", "--preview logs", "--preview check",
-    "<strong>E</strong>", "<strong>D</strong>", "IP-адреса"]) assert.ok(page.includes(text), text);
+  for (const text of [
+    "logs-preview.png",
+    "check-preview.png",
+    "--preview logs",
+    "--preview check",
+    "<strong>E</strong>",
+    "<strong>D</strong>",
+    "IP-адреса",
+  ])
+    assert.ok(page.includes(text), text);
 });
 
 test("stable install command and upgrade instructions match install.sh", async () => {
@@ -62,4 +79,35 @@ test("stable install command and upgrade instructions match install.sh", async (
   assert.match(log, /data-release="stable"/);
   assert.ok(log.includes(`v${version}`));
   assert.ok(log.includes(`v${current}`));
+});
+
+test("each search result opens an existing heading and its page has a Markdown version", async () => {
+  const index = JSON.parse(await readFile(new URL("assets/search.json", dist), "utf8"));
+  assert.equal(new Set(index.map((result) => result.slug)).size, 6);
+  assert.ok(index.some((result) => result.text.includes("APP_ORIGINS")));
+  for (const { slug, id, title, page } of index) {
+    const dir = new URL(`docs/${slug}/`, dist);
+    const html = await readFile(new URL("index.html", dir), "utf8");
+    assert.ok(title && id && html.includes(`id="${id}"`), `${slug}#${id}`);
+    assert.ok((await readFile(new URL("index.md", dir), "utf8")).startsWith(`# ${page}\n`));
+  }
+});
+
+test("demo tabs have named panels and quick start matches the README commands", async () => {
+  const home = await readFile(new URL("index.html", dist), "utf8");
+  const tabs = [...home.matchAll(/role="tab" id="([^"]+)"[^>]+aria-controls="([^"]+)"/g)];
+  assert.equal(tabs.length, 5);
+  for (const [, tab, id] of tabs)
+    assert.ok(home.includes(`role="tabpanel" id="${id}" aria-labelledby="${tab}"`));
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  const setup = readme
+    .split("### С выбором канала")[1]
+    .split("\x60\x60\x60")[1]
+    .trim()
+    .split(/\r?\n/)
+    .slice(1);
+  assert.deepEqual(setup.length, 3);
+  assert.ok(home.includes(`<code>${setup.slice(0, 2).join("\n")}</code>`));
+  assert.ok(home.includes(`<code>${setup[2]}</code>`));
+  assert.ok(home.includes("<code>bash install.sh --check</code>"));
 });
